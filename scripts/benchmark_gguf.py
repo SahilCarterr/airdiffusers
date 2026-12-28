@@ -28,6 +28,11 @@ def main():
         action="store_true",
         help="Disable Linux Q4 file cache reuse",
     )
+    parser.add_argument(
+        "--cache-prompt",
+        action="store_true",
+        help="Prime the Q4 text cache, then measure a second generation",
+    )
     parser.add_argument("--max-vram", type=float)
     parser.add_argument("--max-ram", type=float)
     parser.add_argument("--seed", type=int, default=42)
@@ -40,10 +45,22 @@ def main():
         quantization=args.quantization,
         sd_cli=args.sd_cli,
         reuse_cache=not args.no_reuse_cache,
+        cache_prompt=args.cache_prompt,
         low_memory=args.low_memory,
         max_vram=args.max_vram,
         max_ram=args.max_ram,
     )
+    if args.cache_prompt:
+        first = pipe(
+            args.prompt,
+            width=args.size,
+            height=args.size,
+            seed=args.seed,
+            log_path=out / "first.log",
+        )
+        first.images[0].save(out / "first.png")
+        first_seconds = first.seconds
+        del first
     nv.nvmlInit()
     gpu = nv.nvmlDeviceGetHandleByIndex(0)
     host = psutil.Process()
@@ -98,6 +115,9 @@ def main():
         "gpu": nv.nvmlDeviceGetName(gpu),
         "engine_args": pipe.command,
     }
+    if args.cache_prompt:
+        settings["base_engine_args"] = settings.pop("engine_args")
+        settings["execution"] = "DGL text-to-image with one priming call"
     (out / "settings.json").write_text(json.dumps(settings, indent=2, default=str))
     thread = threading.Thread(target=monitor)
     thread.start()
@@ -121,6 +141,11 @@ def main():
         * 1024,
         "sampled_peaks": peaks,
     }
+    if args.cache_prompt:
+        # RUSAGE_CHILDREN includes the priming call. Use samples for the repeat.
+        metrics["both_calls_peak_rss_bytes"] = metrics.pop("engine_peak_rss_bytes")
+        metrics["first_seconds"] = first_seconds
+        metrics["prompt_cache_hit"] = result.prompt_cache_hit
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2))
     print(metrics)
 

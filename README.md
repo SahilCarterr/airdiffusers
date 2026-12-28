@@ -115,6 +115,31 @@ python -m scripts.benchmark_gguf 'A red fox in a snowy forest' \
 python -m scripts.compare_images fox.png ./run/fox-q8.png
 ```
 
+### Reuse a Q4 prompt across seeds
+
+For several variations of a text prompt, enable `cache_prompt=True` and keep the same pipeline instance. This uses the bundled stable-diffusion.cpp DGL interface. It requires `quantization="UD-Q4_K_XL"` and `low_memory=True` and supports both memory budgets above.
+
+```python
+from airdiffusers import AirPipeline
+
+with AirPipeline.from_pretrained(
+    "unsloth/MiniMax-H3-Image-GGUF",
+    quantization="UD-Q4_K_XL",
+    low_memory=True,
+    cache_prompt=True,
+) as pipe:
+    for seed in (42, 43):
+        result = pipe("A red fox in a snowy forest", seed=seed, log_path=f"fox-{seed}.log")
+        result.images[0].save(f"fox-{seed}.png")
+        print(seed, result.prompt_cache_hit, result.seconds)
+```
+
+The first generation encodes the prompt. The pipeline retains the latest text prompt and two small conditioning tensors in memory. A new seed reuses the tensors while regenerating the noise, all six Euler steps and the final image. Changing the prompt, dimensions or encoder file metadata triggers a new encoding. Image edits bypass this cache. Clear it with `pipe.clear_prompt_cache()` or exit the context manager. Separate CLI calls do not share the cache.
+
+To measure a repeat, add `--cache-prompt` to the Q4 low-memory benchmark command. This runs two full generations with the same seed. Compare `first.png` with `fox-ud-q4_k_xl.png` for correctness. The usage CSV covers the repeat only.
+
+In one Colab T4 test with the default Q4 memory budgets, the 2048 × 2048 fox took 322.68 seconds on the first call and 235.16 seconds on the repeat. Both PNGs matched the earlier seed-42 baseline byte for byte. The repeat skipped 70.26 seconds of encoding. Sampling also varied from 205.37 to 189.17 seconds. The repeat peaked at 2.17 GiB of device-wide VRAM and 0.93 GiB of combined Python and engine RSS sampled every 250 ms, excluding OS file cache. A new prompt still incurs encoding.
+
 ### Linux Q4 file cache reuse
 
 With `low_memory=True`, UD-Q4_K_XL on Linux now reuses file cache pages between denoising steps. It checks which weight blocks are already resident with `mincore` and uses `sendfile` to mark a subset as recently used. The OS can reclaim these pages. They consume system memory outside process RSS and compete with other cached files. No weights are requantized.

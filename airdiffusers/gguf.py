@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from PIL import Image
 
+from .conditioning import PromptCache
 from .engine import engine_env, resolve_engine
 from .page_cache import reuse_pages
 
@@ -52,11 +53,14 @@ class GGUFPipeline:
         local_files_only=False,
         low_memory=False,
         reuse_cache=True,
+        cache_prompt=False,
         max_vram=None,
         max_ram=None,
     ):
         if quantization not in TRANSFORMERS:
             raise ValueError(f"Choose a GGUF quantization from {tuple(TRANSFORMERS)}")
+        if cache_prompt and (not low_memory or quantization != "UD-Q4_K_XL"):
+            raise ValueError("cache_prompt requires UD-Q4_K_XL and low_memory=True")
         files = ((MODEL, TRANSFORMERS[quantization], FILES[0][2]), *FILES[1:])
         if low_memory:
             gpu, host = (1.5, 0.25) if quantization == "UD-Q4_K_XL" else (2.5, 0.5)
@@ -92,6 +96,7 @@ class GGUFPipeline:
                 paths = list(pool.map(download, files))
         pipe = cls()
         pipe.quantization = quantization
+        pipe.prompt_cache = PromptCache() if cache_prompt else None
         pipe.transformer_path = paths[0].absolute()
         pipe.reuse_cache = reuse_cache and low_memory and quantization == "UD-Q4_K_XL"
         pipe.command = [
@@ -160,6 +165,12 @@ class GGUFPipeline:
                     path = Path(folder) / f"reference-{i}.png"
                     ref.convert("RGB").save(path)
                     cmd.extend(["-r", str(path)])
+            cache = self.prompt_cache if image is None else None
+            hit = False
+            if cache is not None:
+                cmd, key, hit = cache.prepare(
+                    self.command, Path(folder), prompt, width, height, seed
+                )
             log = Path(log_path) if log_path else Path(folder) / "sd.log"
             with (
                 log.open("wb") as stream,
@@ -169,6 +180,7 @@ class GGUFPipeline:
                 result = subprocess.run(
                     cmd,
                     env=engine_env(cmd[0]),
+                    cwd=folder if cache is not None else None,
                     check=False,
                     stdout=stream,
                     stderr=subprocess.STDOUT,
@@ -183,10 +195,16 @@ class GGUFPipeline:
                 rgb = im.convert("RGB")
                 if all(lo == hi for lo, hi in rgb.getextrema()):
                     raise RuntimeError("sd-cli produced a constant image")
-            return SimpleNamespace(images=[rgb], seconds=elapsed)
+            if cache is not None and not hit:
+                cache.remember(Path(folder), key)
+            return SimpleNamespace(images=[rgb], seconds=elapsed, prompt_cache_hit=hit)
+
+    def clear_prompt_cache(self):
+        if self.prompt_cache is not None:
+            self.prompt_cache.entry = None
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
-        pass
+        self.clear_prompt_cache()
