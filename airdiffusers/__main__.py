@@ -26,6 +26,7 @@ def main():
     parser.add_argument(
         "--dtype", choices=["bfloat16", "float32", "float16"], default="bfloat16"
     )
+    parser.add_argument("--query-chunk-size", type=int)
     parser.add_argument("--prefetch", action="store_true")
     parser.add_argument("--max-prefetch-bytes", type=int)
     parser.add_argument("--compression", choices=["int4", "int8"])
@@ -47,6 +48,7 @@ def main():
         args.model,
         device=device,
         prefetch=args.prefetch,
+        query_chunk_size=args.query_chunk_size,
         compression=args.compression,
         compression_dir=args.compression_dir,
         max_prefetch_bytes=args.max_prefetch_bytes,

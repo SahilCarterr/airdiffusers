@@ -13,6 +13,7 @@ from diffusers.modular_pipelines.minimax_h3_image.modular_pipeline import (
 from huggingface_hub import snapshot_download
 from transformers import Qwen3VLConfig, Qwen3VLModel
 
+from .attention import SlicedAttention
 from .compression import Compressed
 from .stream import MmapEmbedding, Shards, Stream
 
@@ -109,6 +110,7 @@ class AirPipeline(MiniMaxH3ImageModularPipeline):
         device="cuda",
         prefetch=False,
         cache_dir=None,
+        query_chunk_size=None,
         compression=None,
         compression_dir=None,
         max_prefetch_bytes=None,
@@ -140,6 +142,9 @@ class AirPipeline(MiniMaxH3ImageModularPipeline):
         pipe._setup(
             root, dtype, prefetch, compression, compression_dir, max_prefetch_bytes
         )
+        if query_chunk_size is not None:
+            for block in pipe.transformer.transformer_blocks:
+                block.attn.set_processor(SlicedAttention(query_chunk_size))
         return pipe
 
     def _setup(
