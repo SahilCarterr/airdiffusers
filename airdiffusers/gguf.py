@@ -1,4 +1,4 @@
-"""MiniMax H3 Image Q8_0 inference via stable-diffusion.cpp."""
+"""MiniMax H3 Image GGUF inference via stable-diffusion.cpp."""
 
 import math
 import subprocess
@@ -13,11 +13,15 @@ from PIL import Image
 from .engine import engine_env, resolve_engine
 
 MODEL = "unsloth/MiniMax-H3-Image-GGUF"
+TRANSFORMERS = {
+    "Q8_0": "minimax_h3_image_pruned-Q8_0.gguf",
+    "UD-Q4_K_XL": "minimax_h3_image_pruned-UD-Q4_K_XL.gguf",
+}
 # Distinct repositories. In particular the VAE is the original release VAE.
 FILES = (
     (
         MODEL,
-        "minimax_h3_image_pruned-Q8_0.gguf",
+        TRANSFORMERS["Q8_0"],
         "0d25c7349e007529691bbc0f4426b579fce7de01",
     ),
     (
@@ -41,6 +45,7 @@ class GGUFPipeline:
         cls,
         model=MODEL,
         *,
+        quantization="Q8_0",
         sd_cli=None,
         cache_dir=None,
         local_files_only=False,
@@ -48,15 +53,19 @@ class GGUFPipeline:
         max_vram=None,
         max_ram=None,
     ):
+        if quantization not in TRANSFORMERS:
+            raise ValueError(f"Choose a GGUF quantization from {tuple(TRANSFORMERS)}")
+        files = ((MODEL, TRANSFORMERS[quantization], FILES[0][2]), *FILES[1:])
         if low_memory:
-            max_vram = 2.5 if max_vram is None else max_vram
-            max_ram = 0.5 if max_ram is None else max_ram
+            gpu, host = (1.5, 0.25) if quantization == "UD-Q4_K_XL" else (2.5, 0.5)
+            max_vram = gpu if max_vram is None else max_vram
+            max_ram = host if max_ram is None else max_ram
         for value in (max_ram, max_vram):
             if value is not None and (not math.isfinite(value) or value <= 0):
                 raise ValueError("RAM and VRAM budgets must be positive GiB values")
         remote = str(model) == MODEL
         if not remote:
-            paths = [Path(model) / name for _, name, _ in FILES]
+            paths = [Path(model) / name for _, name, _ in files]
             for path in paths:
                 if not path.is_file():
                     raise FileNotFoundError(path)
@@ -77,9 +86,10 @@ class GGUFPipeline:
                     )
                 )
 
-            with ThreadPoolExecutor(max_workers=len(FILES)) as pool:
-                paths = list(pool.map(download, FILES))
+            with ThreadPoolExecutor(max_workers=len(files)) as pool:
+                paths = list(pool.map(download, files))
         pipe = cls()
+        pipe.quantization = quantization
         pipe.command = [
             str(Path(binary).absolute()),
             "--diffusion-model",

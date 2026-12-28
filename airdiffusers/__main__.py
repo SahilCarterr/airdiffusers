@@ -14,6 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prompt")
     parser.add_argument("--backend", choices=["diffusers", "gguf"], default="diffusers")
+    parser.add_argument("--quantization", choices=gguf.TRANSFORMERS)
     parser.add_argument("--model", help="Hub id or local checkpoint directory")
     parser.add_argument("--sd-cli", help="stable-diffusion.cpp executable for GGUF")
     parser.add_argument(
@@ -67,6 +68,7 @@ def main():
         with gguf.GGUFPipeline.from_pretrained(
             args.model or gguf.MODEL,
             sd_cli=args.sd_cli,
+            quantization=args.quantization or "Q8_0",
             max_vram=args.max_vram,
             max_ram=args.max_ram,
             low_memory=args.low_memory,
@@ -86,6 +88,7 @@ def main():
                 json.dumps(
                     {
                         "backend": "gguf",
+                        "quantization": pipe.quantization,
                         "seconds_including_model_load": result.seconds,
                         "output": args.output,
                     },
@@ -93,8 +96,13 @@ def main():
                 )
             )
         return
-    if args.low_memory or any(
-        v is not None for v in (args.max_ram, args.max_vram, args.sd_cli, args.log_path)
+    if (
+        args.low_memory
+        or args.quantization
+        or any(
+            v is not None
+            for v in (args.max_ram, args.max_vram, args.sd_cli, args.log_path)
+        )
     ):
         parser.error("GGUF flags require --backend gguf")
     import torch

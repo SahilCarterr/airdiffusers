@@ -20,11 +20,11 @@ class AirPipeline:
     def from_pretrained(model=None, *, quantization=None, **options):
         from .gguf import MODEL, GGUFPipeline
 
-        if quantization is not None and quantization != "Q8_0":
-            raise ValueError("The supported GGUF quantization is Q8_0")
-        if str(model) == MODEL or quantization == "Q8_0":
+        if str(model) == MODEL or quantization is not None:
             return GGUFPipeline.from_pretrained(
-                MODEL if model is None else model, **options
+                MODEL if model is None else model,
+                quantization="Q8_0" if quantization is None else quantization,
+                **options,
             )
 
         from .h3 import AirPipeline as DiffusersPipeline

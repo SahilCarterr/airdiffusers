@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from airdiffusers import GGUFPipeline
+from airdiffusers import AirPipeline, GGUFPipeline
 from airdiffusers.gguf import FILES
 
 
@@ -21,6 +21,51 @@ class GGUFTests(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(exist_ok=True)
             path.touch()
+
+    def test_q4_local_files_and_budgets(self):
+        q4 = self.root / "minimax_h3_image_pruned-UD-Q4_K_XL.gguf"
+        with self.assertRaises(FileNotFoundError):
+            AirPipeline.from_pretrained(
+                self.root, quantization="UD-Q4_K_XL", sd_cli=sys.executable
+            )
+        q4.touch()
+        (self.root / FILES[0][1]).unlink()
+        pipe = AirPipeline.from_pretrained(
+            self.root,
+            quantization="UD-Q4_K_XL",
+            sd_cli=sys.executable,
+            low_memory=True,
+            max_ram=0.25,
+            max_vram=1.5,
+        )
+        cmd = pipe.command
+        self.assertEqual(cmd[cmd.index("--diffusion-model") + 1], str(q4))
+        for flag, value in (
+            ("--params-backend", "disk"),
+            ("--segmented-compute", "on"),
+            ("--max-vram", "1.5"),
+            ("--max-ram", "0.25"),
+        ):
+            self.assertEqual(cmd[cmd.index(flag) + 1], value)
+
+    def test_q4_downloads_only_selected_transformer(self):
+        with patch(
+            "huggingface_hub.hf_hub_download",
+            side_effect=lambda repo, filename, **kw: self.root / filename,
+        ) as hub:
+            pipe = AirPipeline.from_pretrained(
+                quantization="UD-Q4_K_XL",
+                sd_cli=sys.executable,
+                local_files_only=True,
+                low_memory=True,
+            )
+        self.assertEqual(pipe.quantization, "UD-Q4_K_XL")
+        self.assertEqual(pipe.command[-4:], ["--max-vram", "1.5", "--max-ram", "0.25"])
+        self.assertCountEqual(
+            [c.kwargs["filename"] for c in hub.call_args_list],
+            ["minimax_h3_image_pruned-UD-Q4_K_XL.gguf", FILES[1][1], FILES[2][1]],
+        )
+        self.assertTrue(all(c.kwargs["local_files_only"] for c in hub.call_args_list))
 
     def test_low_memory_profile(self):
         def command(**kwargs):

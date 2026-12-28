@@ -69,7 +69,30 @@ qwen3vl_32b_minimax_h3-Q4_K_M.gguf
 vae/diffusion_pytorch_model.safetensors
 ```
 
-### Lower Q8_0 memory use
+### MiniMax H3 Image UD-Q4_K_XL
+
+Install the checkout with `python -m pip install .` for this example. Select [Unsloth's 13.61 GB transformer](https://huggingface.co/unsloth/MiniMax-H3-Image-GGUF/blob/main/minimax_h3_image_pruned-UD-Q4_K_XL.gguf) by name. This replaces only the 22.03 GB Q8_0 file. The same Q4_K_M text encoder and VAE bring the total to 34.16 GB. Existing cached components are reused. For a local folder, replace the first file above with `minimax_h3_image_pruned-UD-Q4_K_XL.gguf`.
+
+```python
+from airdiffusers import AirPipeline
+
+pipe = AirPipeline.from_pretrained(
+    "unsloth/MiniMax-H3-Image-GGUF",
+    quantization="UD-Q4_K_XL",
+    low_memory=True,
+)
+result = pipe("A red fox in a snowy forest", seed=42, log_path="q4.log")
+result.images[0].save("fox-q4.png")
+```
+
+```sh
+python -m airdiffusers 'A red fox in a snowy forest' --backend gguf \
+  --quantization UD-Q4_K_XL --low-memory --output fox-q4.png --log-path q4.log
+```
+
+Omit `quantization` to keep the GGUF default of Q8_0. The transformer is already quantized. `low_memory=True` separately limits the buffers used while streaming it.
+
+### Lower GGUF memory use
 
 Use `--low-memory` on a machine with limited RAM or VRAM. It trades extra SSD reads for a smaller working set. The checkpoint files, precision, six-step schedule and output dimensions stay the same.
 
@@ -79,9 +102,9 @@ python -m airdiffusers 'A red fox in a snowy forest' --backend gguf --low-memory
   --output fox-low.png --log-path low.log
 ```
 
-In Python, pass `low_memory=True` to `GGUFPipeline.from_pretrained`. For benchmarking, replace both explicit budget flags in the command below with `--low-memory`.
+In Python, pass `low_memory=True` to `GGUFPipeline.from_pretrained`. For benchmarking, replace both explicit budget flags in the command below with `--low-memory`. Add `--quantization UD-Q4_K_XL` to benchmark Q4. The Q4 output is named `fox-ud-q4_k_xl.png`.
 
-The preset reads weights from disk as needed, forces segmented execution where supported, and groups H3 attention heads with a 32 MiB query/key budget. Each head keeps access to the full token sequence. The GGUF path also avoids importing PyTorch at launch. The engine targets 2.5 GiB of GPU buffers and 0.5 GiB of host weight buffers by default. Override either target with `--max-vram` or `--max-ram`. Allow additional space for activations, work buffers, the CUDA runtime and the operating system.
+The preset reads weights from disk as needed, forces segmented execution where supported, and groups H3 attention heads with a 32 MiB query/key budget. Each head keeps access to the full token sequence. The GGUF path also avoids importing PyTorch at launch. The Q8_0 preset targets 2.5 GiB of GPU buffers and 0.5 GiB of host weight buffers. UD-Q4_K_XL targets 1.5 GiB and 0.25 GiB respectively. Override either target with `--max-vram` or `--max-ram`. Allow additional space for activations, work buffers, the CUDA runtime and the operating system.
 
 For measurements on a single NVIDIA GPU under Linux, install `nvidia-ml-py psutil` and run the benchmark from the repository root. Its logs include the prompt. The comparison script requires `scikit-image lpips` and downloads AlexNet weights on first use. Supply `--alex-weights` with zip-format LPIPS v0.1 AlexNet linear weights if PyTorch rejects the package's legacy weight file.
 
@@ -91,6 +114,23 @@ python -m scripts.benchmark_gguf 'A red fox in a snowy forest' \
   --max-vram 12 --max-ram 6 --size 2048 --seed 42
 python -m scripts.compare_images fox.png ./run/fox-q8.png
 ```
+
+### UD-Q4_K_XL benchmark
+
+One run per setting on the same Colab Tesla T4 with the same fox prompt, seed 42, 2048 × 2048 resolution, six Euler steps and stable-diffusion.cpp build 400a530. Times include loading and decoding and exclude downloads.
+
+| Measurement | Q8_0 low memory | UD-Q4_K_XL with Q8 budgets | UD-Q4_K_XL low memory |
+| --- | ---: | ---: | ---: |
+| GPU / host buffer targets (GiB) | 2.5 / 0.5 | 2.5 / 0.5 | 1.5 / 0.25 |
+| Generation | 615.24 s | 405.45 s | 420.92 s |
+| Denoising | 516.02 s | 307.13 s | 307.89 s |
+| Sampled device-wide VRAM | 3.50 GiB | 3.18 GiB | 2.17 GiB |
+| Engine peak RSS | 1.82 GiB | 1.82 GiB | 1.82 GiB |
+| Sampled Python + engine RSS | 2.09 GiB | 1.88 GiB | 1.88 GiB |
+
+Both Q4 images had identical SHA-256 hashes. The tighter GPU budget saved about 1 GiB and added 15.5 seconds, mostly during VAE decoding. To reproduce the faster Q4 run, add `max_vram=2.5, max_ram=0.5` to the Q4 example. Peak engine RAM stayed effectively unchanged. Q4 used cached files offline, while Q8 ran after downloading weights in the same process, so the Python RSS difference may reflect setup. Memory samples were taken every 250 ms and can miss brief peaks.
+
+Against the Q8_0 image, Q4 scored 0.9032 RGB SSIM, 0.1216 LPIPS (AlexNet v0.1) and 20.71 dB PSNR. Against sliced BF16 it scored 0.8805, 0.1459 and 19.55 dB respectively. These measure similarity on one prompt.
 
 ### Q8_0 benchmark
 

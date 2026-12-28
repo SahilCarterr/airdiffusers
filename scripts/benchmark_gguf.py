@@ -1,4 +1,4 @@
-"""Measure one Q8_0 call on Linux with pynvml and psutil. Use a single visible GPU."""
+"""Measure one GGUF call on Linux with pynvml and psutil. Use a single visible GPU."""
 
 import argparse
 import csv
@@ -12,7 +12,7 @@ import psutil
 import pynvml as nv
 
 from airdiffusers import AirPipeline
-from airdiffusers.gguf import MODEL
+from airdiffusers.gguf import MODEL, TRANSFORMERS
 
 
 def main():
@@ -20,6 +20,7 @@ def main():
     parser.add_argument("prompt")
     parser.add_argument("--folder", default=MODEL)
     parser.add_argument("--sd-cli")
+    parser.add_argument("--quantization", choices=TRANSFORMERS, default="Q8_0")
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--low-memory", action="store_true")
     parser.add_argument("--max-vram", type=float)
@@ -31,7 +32,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     pipe = AirPipeline.from_pretrained(
         args.folder,
-        quantization="Q8_0",
+        quantization=args.quantization,
         sd_cli=args.sd_cli,
         low_memory=args.low_memory,
         max_vram=args.max_vram,
@@ -106,7 +107,8 @@ def main():
         done.set()
         thread.join()
         nv.nvmlShutdown()
-    result.images[0].save(out / "fox-q8.png")
+    filename = "fox-q8.png" if args.quantization == "Q8_0" else "fox-ud-q4_k_xl.png"
+    result.images[0].save(out / filename)
     metrics = {
         "seconds_including_model_load": result.seconds,
         "engine_peak_rss_bytes": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
