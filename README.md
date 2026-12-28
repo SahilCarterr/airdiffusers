@@ -27,33 +27,36 @@ pip install airdiffusers
 python -m airdiffusers --help
 ```
 
-**Before generating an image**, plan for a **135 GB** model download plus extra space on an SSD. For GPU inference, use Linux with [CUDA-enabled PyTorch and matching torchvision](https://pytorch.org/get-started/locally/). The CLI selects CUDA when available and falls back to CPU otherwise. A 2048 × 2048 image took about 31 minutes on a Tesla T4 after setup.
-
-```sh
-python -m airdiffusers 'A red fox in a snowy forest' --query-chunk-size 128 --output fox.png
-```
-
-Open `fox.png` in your working directory. The CLI also prints a JSON report with elapsed time, peak memory and streamed weight traffic.
-
 ## MiniMax H3 Image Q8_0
 
-The GGUF backend runs [Unsloth's Q8_0 transformer](https://huggingface.co/unsloth/MiniMax-H3-Image-GGUF) using a separately installed [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1352-400a530) executable. Install this checkout with `python -m pip install -e .` and use an H3-capable build of `sd-cli`. Keep the executable alongside its shared libraries.
+[Run the fox example in Colab](https://colab.research.google.com/github/SahilCarterr/airdiffusers/blob/main/examples/fox.ipynb) or use the following Python code. Use a GPU runtime and allow at least 50 GB of free SSD space after installing Python dependencies.
 
-The default download uses about 42.6 GB. It includes a 22.03 GB Q8_0 transformer, the 18.22 GB Q4_K_M Qwen3-VL text encoder and the 2.34 GB original VAE. This is a separate execution engine with its own weight management. The Diffusers prefetch, compression and attention flags do not apply.
+```python
+from airdiffusers import AirPipeline
+
+pipe = AirPipeline.from_pretrained(
+    "unsloth/MiniMax-H3-Image-GGUF",
+    quantization="Q8_0",
+    low_memory=True,
+)
+result = pipe(
+    "A red fox sitting in a snowy pine forest at sunrise, realistic wildlife photograph, soft golden light, fine fur detail",
+    seed=42, width=2048, height=2048, log_path="fox.log",
+)
+image = result.images[0]
+image.save("fox.png")
+print(f"Generated in {result.seconds:.1f} seconds")
+```
+
+The first call to `from_pretrained` downloads a pinned [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1352-400a530) archive from GitHub, checks its SHA-256 digest and starts the bundled `sd-cli` to check compatibility. The engine is cached under `~/.cache/airdiffusers` (or `$XDG_CACHE_HOME/airdiffusers`). The CUDA archive is about 1.1 GB. Automatic builds cover Linux x86-64 (Ubuntu 24.04 builds, CUDA 12 when `nvidia-smi -L` reports a GPU, otherwise CPU) and Apple Silicon macOS. On other platforms or to use your own H3-capable build, pass `sd_cli` as the executable path or command name.
+
+The [Q8_0 transformer](https://huggingface.co/unsloth/MiniMax-H3-Image-GGUF) (22.03 GB), Q4_K_M Qwen3-VL text encoder (18.22 GB) and original VAE (2.34 GB) download into the Hugging Face cache. Use `cache_dir` to choose another model directory. After setup, use `local_files_only=True` or `--offline` to require cached files. The GGUF engine manages its own weights. Diffusers prefetch, compression and attention flags do not apply.
+
+For the faster Q8_0 profile on a GPU with more memory, omit `low_memory=True` or run the CLI with explicit budgets.
 
 ```sh
 python -m airdiffusers 'A red fox in a snowy forest' --backend gguf \
-  --sd-cli /path/to/sd-cli --width 2048 --height 2048 --seed 42 \
   --max-vram 12 --max-ram 6 --output fox-q8.png --log-path sd.log
-```
-
-```python
-from airdiffusers import GGUFPipeline
-
-with GGUFPipeline.from_pretrained(sd_cli="/path/to/sd-cli", max_vram=12, max_ram=6) as pipe:
-    result = pipe("A red fox in a snowy forest", seed=42, width=2048, height=2048)
-    result.images[0].save("fox-q8.png")
-    print(result.seconds)
 ```
 
 The optional budgets are GiB values for managed buffers. Total RSS and device usage can exceed them. Each call starts a new process. Timings include model loading, sampling, VAE decoding and writing the intermediate PNG. They exclude downloading. Generation uses CPU RNG, six Euler steps, H3 image sigmas and guidance scale 1.0. Matching seeds across engines does not guarantee matching initial noise.
@@ -72,7 +75,7 @@ Use `--low-memory` on a machine with limited RAM or VRAM. It trades extra SSD re
 
 ```sh
 python -m airdiffusers 'A red fox in a snowy forest' --backend gguf --low-memory \
-  --sd-cli /path/to/sd-cli --width 2048 --height 2048 --seed 42 \
+  --width 2048 --height 2048 --seed 42 \
   --output fox-low.png --log-path low.log
 ```
 
@@ -84,7 +87,7 @@ For measurements on a single NVIDIA GPU under Linux, install `nvidia-ml-py psuti
 
 ```sh
 python -m scripts.benchmark_gguf 'A red fox in a snowy forest' \
-  --folder /path/to/folder --sd-cli /path/to/sd-cli --results ./run \
+  --results ./run \
   --max-vram 12 --max-ram 6 --size 2048 --seed 42
 python -m scripts.compare_images fox.png ./run/fox-q8.png
 ```
@@ -122,6 +125,8 @@ We sampled VRAM and combined RSS every 250 ms. RSS can include shared pages twic
 
 ## Commands
 
+The default Diffusers backend uses the original BF16 checkpoint. Allow 135 GB for the weights plus extra SSD space. For GPU inference use [CUDA-enabled PyTorch and matching torchvision](https://pytorch.org/get-started/locally/).
+
 ### Edit the image you just generated
 
 ```sh
@@ -143,7 +148,7 @@ The default minimum area is 2048 × 2048. Lowering it can reduce activation memo
 
 ### Reuse cached weights offline
 
-After the quickstart finishes, run the following command in the same environment with the same cache.
+After generating a BF16 image online, run the following command in the same environment with the same cache.
 
 ```sh
 python -m airdiffusers 'A snowy forest under the northern lights' \

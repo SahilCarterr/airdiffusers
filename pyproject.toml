@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "airdiffusers"
-version = "0.1.0"
+version = "0.2.0"
 description = "Low-memory MiniMax H3 Image inference with disk-streamed weights"
 readme = "README.md"
 license = "Apache-2.0"
@@ -18,6 +18,9 @@ dependencies = [
     "accelerate>=1",
     "transformers==5.27.1",
     "Pillow",
+    "requests>=2.31",
+    "filelock>=3.12",
+    "huggingface_hub>=1",
 ]
 
 [tool.setuptools]

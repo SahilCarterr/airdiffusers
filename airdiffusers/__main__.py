@@ -66,7 +66,7 @@ def main():
             )
         with gguf.GGUFPipeline.from_pretrained(
             args.model or gguf.MODEL,
-            sd_cli=args.sd_cli or "sd-cli",
+            sd_cli=args.sd_cli,
             max_vram=args.max_vram,
             max_ram=args.max_ram,
             low_memory=args.low_memory,

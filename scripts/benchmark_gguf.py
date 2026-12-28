@@ -11,14 +11,15 @@ from pathlib import Path
 import psutil
 import pynvml as nv
 
-from airdiffusers import GGUFPipeline
+from airdiffusers import AirPipeline
+from airdiffusers.gguf import MODEL
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prompt")
-    parser.add_argument("--folder", type=Path, required=True)
-    parser.add_argument("--sd-cli", required=True)
+    parser.add_argument("--folder", default=MODEL)
+    parser.add_argument("--sd-cli")
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--low-memory", action="store_true")
     parser.add_argument("--max-vram", type=float)
@@ -28,8 +29,9 @@ def main():
     args = parser.parse_args()
     out = args.results
     out.mkdir(parents=True, exist_ok=True)
-    pipe = GGUFPipeline.from_pretrained(
+    pipe = AirPipeline.from_pretrained(
         args.folder,
+        quantization="Q8_0",
         sd_cli=args.sd_cli,
         low_memory=args.low_memory,
         max_vram=args.max_vram,

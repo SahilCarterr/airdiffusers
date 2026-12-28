@@ -1,14 +1,16 @@
-"""MiniMax H3 Image Q8_0 inference via a separately installed stable-diffusion.cpp."""
+"""MiniMax H3 Image Q8_0 inference via stable-diffusion.cpp."""
 
 import math
-import shutil
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 from PIL import Image
+
+from .engine import engine_env, resolve_engine
 
 MODEL = "unsloth/MiniMax-H3-Image-GGUF"
 # Distinct repositories. In particular the VAE is the original release VAE.
@@ -39,29 +41,33 @@ class GGUFPipeline:
         cls,
         model=MODEL,
         *,
-        sd_cli="sd-cli",
+        sd_cli=None,
         cache_dir=None,
         local_files_only=False,
         low_memory=False,
         max_vram=None,
         max_ram=None,
     ):
-        binary = shutil.which(str(sd_cli))
-        if not binary:
-            raise FileNotFoundError(
-                "Install stable-diffusion.cpp with H3 support and specify sd_cli"
-            )
         if low_memory:
             max_vram = 2.5 if max_vram is None else max_vram
             max_ram = 0.5 if max_ram is None else max_ram
         for value in (max_ram, max_vram):
             if value is not None and (not math.isfinite(value) or value <= 0):
                 raise ValueError("RAM and VRAM budgets must be positive GiB values")
-        if str(model) == MODEL:
+        remote = str(model) == MODEL
+        if not remote:
+            paths = [Path(model) / name for _, name, _ in FILES]
+            for path in paths:
+                if not path.is_file():
+                    raise FileNotFoundError(path)
+
+        binary = resolve_engine(sd_cli, local_files_only)
+        if remote:
             from huggingface_hub import hf_hub_download
 
-            paths = [
-                Path(
+            def download(component):
+                repo, name, revision = component
+                return Path(
                     hf_hub_download(
                         repo,
                         filename=name,
@@ -70,13 +76,9 @@ class GGUFPipeline:
                         cache_dir=cache_dir,
                     )
                 )
-                for repo, name, revision in FILES
-            ]
-        else:
-            paths = [Path(model) / name for _, name, _ in FILES]
-        for path in paths:
-            if not path.is_file():
-                raise FileNotFoundError(path)
+
+            with ThreadPoolExecutor(max_workers=len(FILES)) as pool:
+                paths = list(pool.map(download, FILES))
         pipe = cls()
         pipe.command = [
             str(Path(binary).absolute()),
@@ -148,7 +150,11 @@ class GGUFPipeline:
             with log.open("wb") as stream:
                 start = time.monotonic()
                 result = subprocess.run(
-                    cmd, check=False, stdout=stream, stderr=subprocess.STDOUT
+                    cmd,
+                    env=engine_env(cmd[0]),
+                    check=False,
+                    stdout=stream,
+                    stderr=subprocess.STDOUT,
                 )
                 elapsed = time.monotonic() - start
             if result.returncode or not output.is_file():
