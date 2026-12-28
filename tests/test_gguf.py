@@ -39,6 +39,15 @@ class GGUFTests(unittest.TestCase):
             max_vram=1.5,
         )
         cmd = pipe.command
+        self.assertFalse(
+            AirPipeline.from_pretrained(
+                self.root,
+                quantization="UD-Q4_K_XL",
+                sd_cli=sys.executable,
+                low_memory=True,
+                reuse_cache=False,
+            ).reuse_cache
+        )
         self.assertEqual(cmd[cmd.index("--diffusion-model") + 1], str(q4))
         for flag, value in (
             ("--params-backend", "disk"),
@@ -60,6 +69,7 @@ class GGUFTests(unittest.TestCase):
                 low_memory=True,
             )
         self.assertEqual(pipe.quantization, "UD-Q4_K_XL")
+        self.assertTrue(pipe.reuse_cache)
         self.assertEqual(pipe.command[-4:], ["--max-vram", "1.5", "--max-ram", "0.25"])
         self.assertCountEqual(
             [c.kwargs["filename"] for c in hub.call_args_list],

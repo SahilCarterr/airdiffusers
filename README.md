@@ -115,7 +115,22 @@ python -m scripts.benchmark_gguf 'A red fox in a snowy forest' \
 python -m scripts.compare_images fox.png ./run/fox-q8.png
 ```
 
-### UD-Q4_K_XL benchmark
+### Linux Q4 file cache reuse
+
+With `low_memory=True`, UD-Q4_K_XL on Linux now reuses file cache pages between denoising steps. It checks which weight blocks are already resident with `mincore` and uses `sendfile` to mark a subset as recently used. The OS can reclaim these pages. They consume system memory outside process RSS and compete with other cached files. No weights are requantized.
+
+The helper skips files owned by another user, machines reporting under 3 GiB of available memory, and checkpoints that already fit in available memory. Disabling it can help on fast storage or shared hosts. Use `reuse_cache=False` in Python or `--no-reuse-cache` with the CLI or benchmark script.
+
+One run per setting in the same Colab T4 session, 12 GiB system memory, 2048 × 2048 fox, seed 42, six steps, CUDA Flash Attention and the original 32 MiB attention groups. Times exclude downloads. Before measurements came from the earlier runs in this session. Cache state and disk throughput can vary.
+
+| GPU / host targets | Before | With reuse | Time saved | Peak device VRAM | Combined process RSS with reuse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2.5 / 0.5 GiB | 405.45 s | 308.37 s | 23.9% | 3.18 GiB | 1.88 GiB |
+| 1.5 / 0.25 GiB (default) | 420.92 s | 313.40 s | 25.5% | 2.17 GiB | 1.87 GiB |
+
+Denoising took 206.55 s and 197.08 s respectively. Both outputs matched the earlier Q4 PNG byte for byte. The lower VRAM setting took about five seconds longer overall.
+
+### UD-Q4_K_XL benchmark without file cache reuse
 
 One run per setting on the same Colab Tesla T4 with the same fox prompt, seed 42, 2048 × 2048 resolution, six Euler steps and stable-diffusion.cpp build 400a530. Times include loading and decoding and exclude downloads.
 
@@ -128,7 +143,7 @@ One run per setting on the same Colab Tesla T4 with the same fox prompt, seed 42
 | Engine peak RSS | 1.82 GiB | 1.82 GiB | 1.82 GiB |
 | Sampled Python + engine RSS | 2.09 GiB | 1.88 GiB | 1.88 GiB |
 
-Both Q4 images had identical SHA-256 hashes. The tighter GPU budget saved about 1 GiB and added 15.5 seconds, mostly during VAE decoding. To reproduce the faster Q4 run, add `max_vram=2.5, max_ram=0.5` to the Q4 example. Peak engine RAM stayed effectively unchanged. Q4 used cached files offline, while Q8 ran after downloading weights in the same process, so the Python RSS difference may reflect setup. Memory samples were taken every 250 ms and can miss brief peaks.
+Both Q4 images had identical SHA-256 hashes. The tighter GPU budget saved about 1 GiB and added 15.5 seconds, mostly during VAE decoding. To reproduce the faster Q4 run in this table, add `reuse_cache=False, max_vram=2.5, max_ram=0.5` to the Q4 example. Peak engine RAM stayed effectively unchanged. Q4 used cached files offline, while Q8 ran after downloading weights in the same process, so the Python RSS difference may reflect setup. Memory samples were taken every 250 ms and can miss brief peaks.
 
 Against the Q8_0 image, Q4 scored 0.9032 RGB SSIM, 0.1216 LPIPS (AlexNet v0.1) and 20.71 dB PSNR. Against sliced BF16 it scored 0.8805, 0.1459 and 19.55 dB respectively. These measure similarity on one prompt.
 

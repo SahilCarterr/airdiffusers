@@ -22,6 +22,11 @@ def main():
         action="store_true",
         help="GGUF segmented execution with smaller weight and attention budgets",
     )
+    parser.add_argument(
+        "--no-reuse-cache",
+        action="store_true",
+        help="Disable Linux Q4 file cache reuse",
+    )
     parser.add_argument("--max-vram", type=float, help="GGUF GPU memory budget in GiB")
     parser.add_argument("--max-ram", type=float, help="GGUF host weight budget in GiB")
     parser.add_argument("--log-path", help="Save the sd-cli output log")
@@ -71,6 +76,7 @@ def main():
             quantization=args.quantization or "Q8_0",
             max_vram=args.max_vram,
             max_ram=args.max_ram,
+            reuse_cache=not args.no_reuse_cache,
             low_memory=args.low_memory,
             cache_dir=args.cache_dir,
             local_files_only=args.offline,
@@ -98,6 +104,7 @@ def main():
         return
     if (
         args.low_memory
+        or args.no_reuse_cache
         or args.quantization
         or any(
             v is not None

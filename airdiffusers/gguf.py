@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from PIL import Image
 
 from .engine import engine_env, resolve_engine
+from .page_cache import reuse_pages
 
 MODEL = "unsloth/MiniMax-H3-Image-GGUF"
 TRANSFORMERS = {
@@ -50,6 +51,7 @@ class GGUFPipeline:
         cache_dir=None,
         local_files_only=False,
         low_memory=False,
+        reuse_cache=True,
         max_vram=None,
         max_ram=None,
     ):
@@ -90,10 +92,12 @@ class GGUFPipeline:
                 paths = list(pool.map(download, files))
         pipe = cls()
         pipe.quantization = quantization
+        pipe.transformer_path = paths[0].absolute()
+        pipe.reuse_cache = reuse_cache and low_memory and quantization == "UD-Q4_K_XL"
         pipe.command = [
             str(Path(binary).absolute()),
             "--diffusion-model",
-            str(paths[0].absolute()),
+            str(pipe.transformer_path),
             "--llm",
             str(paths[1].absolute()),
             "--vae",
@@ -157,7 +161,10 @@ class GGUFPipeline:
                     ref.convert("RGB").save(path)
                     cmd.extend(["-r", str(path)])
             log = Path(log_path) if log_path else Path(folder) / "sd.log"
-            with log.open("wb") as stream:
+            with (
+                log.open("wb") as stream,
+                reuse_pages(self.transformer_path, log, self.reuse_cache),
+            ):
                 start = time.monotonic()
                 result = subprocess.run(
                     cmd,

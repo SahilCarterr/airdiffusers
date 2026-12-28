@@ -23,6 +23,11 @@ def main():
     parser.add_argument("--quantization", choices=TRANSFORMERS, default="Q8_0")
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--low-memory", action="store_true")
+    parser.add_argument(
+        "--no-reuse-cache",
+        action="store_true",
+        help="Disable Linux Q4 file cache reuse",
+    )
     parser.add_argument("--max-vram", type=float)
     parser.add_argument("--max-ram", type=float)
     parser.add_argument("--seed", type=int, default=42)
@@ -34,6 +39,7 @@ def main():
         args.folder,
         quantization=args.quantization,
         sd_cli=args.sd_cli,
+        reuse_cache=not args.no_reuse_cache,
         low_memory=args.low_memory,
         max_vram=args.max_vram,
         max_ram=args.max_ram,
