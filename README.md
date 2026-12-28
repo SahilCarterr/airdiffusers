@@ -66,6 +66,20 @@ qwen3vl_32b_minimax_h3-Q4_K_M.gguf
 vae/diffusion_pytorch_model.safetensors
 ```
 
+### Lower Q8_0 memory use
+
+Use `--low-memory` on a machine with limited RAM or VRAM. It trades extra SSD reads for a smaller working set. The checkpoint files, precision, six-step schedule and output dimensions stay the same.
+
+```sh
+python -m airdiffusers 'A red fox in a snowy forest' --backend gguf --low-memory \
+  --sd-cli /path/to/sd-cli --width 2048 --height 2048 --seed 42 \
+  --output fox-low.png --log-path low.log
+```
+
+In Python, pass `low_memory=True` to `GGUFPipeline.from_pretrained`. For benchmarking, replace both explicit budget flags in the command below with `--low-memory`.
+
+The preset reads weights from disk as needed, forces segmented execution where supported, and groups H3 attention heads with a 32 MiB query/key budget. Each head keeps access to the full token sequence. The GGUF path also avoids importing PyTorch at launch. The engine targets 2.5 GiB of GPU buffers and 0.5 GiB of host weight buffers by default. Override either target with `--max-vram` or `--max-ram`. Allow additional space for activations, work buffers, the CUDA runtime and the operating system.
+
 For measurements on a single NVIDIA GPU under Linux, install `nvidia-ml-py psutil` and run the benchmark from the repository root. Its logs include the prompt. The comparison script requires `scikit-image lpips` and downloads AlexNet weights on first use. Supply `--alex-weights` with zip-format LPIPS v0.1 AlexNet linear weights if PyTorch rejects the package's legacy weight file.
 
 ```sh
@@ -89,6 +103,22 @@ One 2048 × 2048 fox image per configuration, seed 42, six steps, on separate Co
 The GGUF measurement includes process startup and loading, while BF16 timing begins after pipeline setup. GGUF uses the Q4_K_M text encoder, stable-diffusion.cpp build 400a530, memory mapping and managed budgets of 12 GiB VRAM and 6 GiB host RAM. The engine's high-water RSS was 8.90 GiB. The table shows the highest sampled sum of engine and Python RSS, which can count shared pages twice. BF16 uses single-process peak RSS. Device memory was sampled every 250 ms for GGUF and every 10 seconds for BF16.
 
 At full resolution, RGB SSIM was 0.9457, PSNR was 24.08 dB and LPIPS (AlexNet v0.1) was 0.0659. These describe similarity for one image. The 4.74× elapsed-time ratio combines engine, precision, memory use and storage differences. It does not isolate quantization.
+
+### Q8_0 low-memory results
+
+Both runs used the same Colab Tesla T4, Q8_0 transformer, Q4_K_M text encoder, VAE, fox prompt, seed 42, six steps and 2048 × 2048 resolution. Each configuration ran once.
+
+| Measurement | Original Q8_0 (12/6 GiB budgets) | Low-memory Q8_0 |
+| --- | ---: | ---: |
+| Highest sampled device-wide VRAM | 13.01 GiB | 3.50 GiB |
+| Highest sampled combined Python and engine RSS | 9.35 GiB | 1.86 GiB |
+| Engine peak RSS | 8.90 GiB | 1.82 GiB |
+| Denoising | 302 s | 517 s |
+| Elapsed time including model load | 6 min 36 s | 10 min 17 s |
+
+The low-memory preset used 73% less sampled VRAM and 80% less sampled process RAM. Extra disk reads increased generation time. The two PNGs differed slightly, with full-resolution RGB SSIM 0.9854, LPIPS (AlexNet v0.1) 0.0176 and PSNR 31.59 dB. Compared with the BF16 reference, the low-memory image scored 0.9460 SSIM and 0.0666 LPIPS.
+
+We sampled VRAM and combined RSS every 250 ms. RSS can include shared pages twice and excludes the OS file cache outside the processes. Measurements may miss brief spikes. Both runs had a 15 GiB GPU available, so these results do not establish minimum hardware requirements.
 
 ## Commands
 

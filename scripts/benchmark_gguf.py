@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--sd-cli", required=True)
     parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--low-memory", action="store_true")
     parser.add_argument("--max-vram", type=float)
     parser.add_argument("--max-ram", type=float)
     parser.add_argument("--seed", type=int, default=42)
@@ -28,7 +29,11 @@ def main():
     out = args.results
     out.mkdir(parents=True, exist_ok=True)
     pipe = GGUFPipeline.from_pretrained(
-        args.folder, sd_cli=args.sd_cli, max_vram=args.max_vram, max_ram=args.max_ram
+        args.folder,
+        sd_cli=args.sd_cli,
+        low_memory=args.low_memory,
+        max_vram=args.max_vram,
+        max_ram=args.max_ram,
     )
     nv.nvmlInit()
     gpu = nv.nvmlDeviceGetHandleByIndex(0)

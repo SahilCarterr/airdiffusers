@@ -1,3 +1,4 @@
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,46 @@ class GGUFTests(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(exist_ok=True)
             path.touch()
+
+    def test_low_memory_profile(self):
+        def command(**kwargs):
+            return GGUFPipeline.from_pretrained(
+                self.root, sd_cli=sys.executable, **kwargs
+            ).command
+
+        default = command()
+        self.assertIn("--mmap", default)
+        self.assertNotIn("--segmented-compute", default)
+        self.assertNotIn("--max-ram", default)
+        low = command(low_memory=True)
+        self.assertNotIn("--mmap", low)
+        for flag, value in (
+            ("--max-vram", "2.5"),
+            ("--max-ram", "0.5"),
+            ("--params-backend", "disk"),
+            ("--segmented-compute", "on"),
+            ("--model-args", "minimax_h3_attn_chunk_budget=0.03125"),
+        ):
+            self.assertEqual(low[low.index(flag) + 1], value)
+        self.assertNotIn("--vae-tiling", low)
+        custom = command(low_memory=True, max_vram=4, max_ram=1)
+        self.assertEqual(custom[custom.index("--max-vram") + 1], "4")
+        self.assertEqual(custom[custom.index("--max-ram") + 1], "1")
+        with self.assertRaises(ValueError):
+            command(low_memory=True, max_ram=0)
+
+    def test_gguf_cli_does_not_import_torch(self):
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; from airdiffusers import GGUFPipeline, __main__; "
+                    "assert 'torch' not in sys.modules"
+                ),
+            ],
+            check=True,
+        )
 
     def test_command(self):
         prompt = "fox's forest; $(test)"

@@ -5,7 +5,6 @@ import json
 import sys
 import time
 
-import torch
 from PIL import Image
 
 from . import gguf
@@ -17,6 +16,11 @@ def main():
     parser.add_argument("--backend", choices=["diffusers", "gguf"], default="diffusers")
     parser.add_argument("--model", help="Hub id or local checkpoint directory")
     parser.add_argument("--sd-cli", help="stable-diffusion.cpp executable for GGUF")
+    parser.add_argument(
+        "--low-memory",
+        action="store_true",
+        help="GGUF segmented execution with smaller weight and attention budgets",
+    )
     parser.add_argument("--max-vram", type=float, help="GGUF GPU memory budget in GiB")
     parser.add_argument("--max-ram", type=float, help="GGUF host weight budget in GiB")
     parser.add_argument("--log-path", help="Save the sd-cli output log")
@@ -65,6 +69,7 @@ def main():
             sd_cli=args.sd_cli or "sd-cli",
             max_vram=args.max_vram,
             max_ram=args.max_ram,
+            low_memory=args.low_memory,
             cache_dir=args.cache_dir,
             local_files_only=args.offline,
         ) as pipe:
@@ -88,10 +93,12 @@ def main():
                 )
             )
         return
-    if any(
+    if args.low_memory or any(
         v is not None for v in (args.max_ram, args.max_vram, args.sd_cli, args.log_path)
     ):
         parser.error("GGUF flags require --backend gguf")
+    import torch
+
     from .h3 import MODEL, AirPipeline
 
     device = torch.device(

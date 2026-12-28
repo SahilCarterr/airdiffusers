@@ -42,6 +42,7 @@ class GGUFPipeline:
         sd_cli="sd-cli",
         cache_dir=None,
         local_files_only=False,
+        low_memory=False,
         max_vram=None,
         max_ram=None,
     ):
@@ -50,6 +51,9 @@ class GGUFPipeline:
             raise FileNotFoundError(
                 "Install stable-diffusion.cpp with H3 support and specify sd_cli"
             )
+        if low_memory:
+            max_vram = 2.5 if max_vram is None else max_vram
+            max_ram = 0.5 if max_ram is None else max_ram
         for value in (max_ram, max_vram):
             if value is not None and (not math.isfinite(value) or value <= 0):
                 raise ValueError("RAM and VRAM budgets must be positive GiB values")
@@ -82,7 +86,7 @@ class GGUFPipeline:
             str(paths[1].absolute()),
             "--vae",
             str(paths[2].absolute()),
-            "--mmap",
+            *(["--params-backend", "disk"] if low_memory else ["--mmap"]),
             "--steps",
             "6",
             "--cfg-scale",
@@ -94,6 +98,16 @@ class GGUFPipeline:
             "--rng",
             "cpu",
         ]
+        if low_memory:
+            # H3 groups heads by the size of one FP32 Q/K tensor, in GiB.
+            pipe.command.extend(
+                [
+                    "--segmented-compute",
+                    "on",
+                    "--model-args",
+                    "minimax_h3_attn_chunk_budget=0.03125",
+                ]
+            )
         for flag, limit in (("--max-vram", max_vram), ("--max-ram", max_ram)):
             if limit is not None:
                 pipe.command.extend([flag, str(limit)])
