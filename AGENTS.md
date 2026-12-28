@@ -1,0 +1,1 @@
+For Colab CLI, request GPUs in this order: G4, A100, L4, then T4. Only use T4 when all three higher tiers are unavailable. Reuse an existing project runtime when possible. Release project runtimes after collecting results.

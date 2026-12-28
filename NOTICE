@@ -1,0 +1,8 @@
+airdiffusers/stream.py adapts the layer loading hooks and asynchronous
+prefetch logic from AirLLM (lyogavin/airllm, commit 820e2d7),
+air_llm/airllm/airllm_base.py and the MmapEmbedding class in
+air_llm/airllm/utils.py, under Apache License 2.0.
+https://github.com/lyogavin/airllm
+
+Model weights are not distributed with this package and remain subject
+to their own terms at https://huggingface.co/MiniMaxAI/MiniMax-H3-Image.

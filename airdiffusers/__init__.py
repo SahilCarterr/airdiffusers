@@ -27,3 +27,11 @@ class DiskBlock(torch.nn.Module):
         return torch.func.functional_call(
             self.block, weights, args, kwargs, strict=True
         )
+
+
+def __getattr__(name):
+    if name == "AirPipeline":
+        from .h3 import AirPipeline
+
+        return AirPipeline
+    raise AttributeError(name)
