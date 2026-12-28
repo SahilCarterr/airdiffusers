@@ -4,6 +4,10 @@
 <h1 align="center">AirDiffusers</h1>
 <p align="center"><strong>Generate and edit images with MiniMax H3 by streaming model weights from disk.</strong></p>
 <p align="center">
+  <a href="https://pypi.org/project/airdiffusers/"><img src="https://img.shields.io/pypi/v/airdiffusers" alt="PyPI version"></a>
+  <img src="https://img.shields.io/pypi/pyversions/airdiffusers" alt="Supported Python versions">
+</p>
+<p align="center">
   <a href="#quickstart">Quickstart</a> ·
   <a href="#python">Python</a> ·
   <a href="#full-checkpoint-benchmark">T4 benchmark</a> ·
@@ -25,16 +29,10 @@ With attention sliced into 128 query rows, the T4 produced the same PNG byte for
 
 Use Python 3.11+ on Linux. For GPU inference, install a [CUDA build of PyTorch and matching torchvision](https://pytorch.org/get-started/locally/) in your virtual environment. The first run downloads about **135 GB** of weights. Leave extra room on an SSD and set `HF_HOME` before running if you want to move the Hugging Face cache.
 
-The default installation includes the H3 pipeline and command-line tools. Once version 0.1.0 is live on PyPI, install it with
+Install [AirDiffusers from PyPI](https://pypi.org/project/airdiffusers/) and check the CLI. The default installation includes the H3 pipeline and command-line tools.
 
 ```sh
 pip install airdiffusers
-```
-
-Until then, install directly from GitHub and check the CLI.
-
-```sh
-pip install git+https://github.com/SahilCarterr/airdiffusers.git
 python -m airdiffusers --help
 ```
 
