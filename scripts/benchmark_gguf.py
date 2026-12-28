@@ -1,0 +1,114 @@
+"""Measure one Q8_0 call on Linux with pynvml and psutil. Use a single visible GPU."""
+
+import argparse
+import csv
+import json
+import resource
+import threading
+import time
+from pathlib import Path
+
+import psutil
+import pynvml as nv
+
+from airdiffusers import GGUFPipeline
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("prompt")
+    parser.add_argument("--folder", type=Path, required=True)
+    parser.add_argument("--sd-cli", required=True)
+    parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--max-vram", type=float)
+    parser.add_argument("--max-ram", type=float)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--size", type=int, default=2048)
+    args = parser.parse_args()
+    out = args.results
+    out.mkdir(parents=True, exist_ok=True)
+    pipe = GGUFPipeline.from_pretrained(
+        args.folder, sd_cli=args.sd_cli, max_vram=args.max_vram, max_ram=args.max_ram
+    )
+    nv.nvmlInit()
+    gpu = nv.nvmlDeviceGetHandleByIndex(0)
+    host = psutil.Process()
+    done = threading.Event()
+    start = time.monotonic()
+    peaks = {
+        "device_vram_bytes": 0,
+        "engine_vram_bytes": 0,
+        "engine_rss_bytes": 0,
+        "combined_rss_bytes": 0,
+    }
+
+    def monitor():
+        with (out / "usage.csv").open("w") as log:
+            writer = csv.writer(log)
+            writer.writerow(["seconds", *peaks, "gpu_utilization_percent"])
+            while True:
+                children = host.children()
+                pids = {p.pid for p in children}
+                rss = 0
+                for child in children:
+                    try:
+                        rss += child.memory_info().rss
+                    except psutil.NoSuchProcess:
+                        pass
+                used = sum(
+                    p.usedGpuMemory or 0
+                    for p in nv.nvmlDeviceGetComputeRunningProcesses(gpu)
+                    if p.pid in pids
+                )
+                values = [
+                    nv.nvmlDeviceGetMemoryInfo(gpu).used,
+                    used,
+                    rss,
+                    rss + host.memory_info().rss,
+                ]
+                writer.writerow(
+                    [
+                        round(time.monotonic() - start, 3),
+                        *values,
+                        nv.nvmlDeviceGetUtilizationRates(gpu).gpu,
+                    ]
+                )
+                log.flush()
+                for key, value in zip(peaks, values):
+                    peaks[key] = max(peaks[key], value)
+                if done.wait(0.25):
+                    break
+
+    settings = {
+        **vars(args),
+        "gpu": nv.nvmlDeviceGetName(gpu),
+        "engine_args": pipe.command,
+    }
+    (out / "settings.json").write_text(json.dumps(settings, indent=2, default=str))
+    thread = threading.Thread(target=monitor)
+    thread.start()
+    try:
+        result = pipe(
+            args.prompt,
+            width=args.size,
+            height=args.size,
+            seed=args.seed,
+            log_path=out / "sd.log",
+        )
+    finally:
+        done.set()
+        thread.join()
+        nv.nvmlShutdown()
+    result.images[0].save(out / "fox-q8.png")
+    metrics = {
+        "seconds_including_model_load": result.seconds,
+        "engine_peak_rss_bytes": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        * 1024,
+        "sampled_peaks": peaks,
+    }
+    (out / "metrics.json").write_text(json.dumps(metrics, indent=2))
+    print(metrics)
+
+
+if __name__ == "__main__":
+    main()

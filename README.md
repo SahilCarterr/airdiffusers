@@ -35,6 +35,61 @@ python -m airdiffusers 'A red fox in a snowy forest' --query-chunk-size 128 --ou
 
 Open `fox.png` in your working directory. The CLI also prints a JSON report with elapsed time, peak memory and streamed weight traffic.
 
+## MiniMax H3 Image Q8_0
+
+The GGUF backend runs [Unsloth's Q8_0 transformer](https://huggingface.co/unsloth/MiniMax-H3-Image-GGUF) using a separately installed [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1352-400a530) executable. Install this checkout with `python -m pip install -e .` and use an H3-capable build of `sd-cli`. Keep the executable alongside its shared libraries.
+
+The default download uses about 42.6 GB. It includes a 22.03 GB Q8_0 transformer, the 18.22 GB Q4_K_M Qwen3-VL text encoder and the 2.34 GB original VAE. This is a separate execution engine with its own weight management. The Diffusers prefetch, compression and attention flags do not apply.
+
+```sh
+python -m airdiffusers 'A red fox in a snowy forest' --backend gguf \
+  --sd-cli /path/to/sd-cli --width 2048 --height 2048 --seed 42 \
+  --max-vram 12 --max-ram 6 --output fox-q8.png --log-path sd.log
+```
+
+```python
+from airdiffusers import GGUFPipeline
+
+with GGUFPipeline.from_pretrained(sd_cli="/path/to/sd-cli", max_vram=12, max_ram=6) as pipe:
+    result = pipe("A red fox in a snowy forest", seed=42, width=2048, height=2048)
+    result.images[0].save("fox-q8.png")
+    print(result.seconds)
+```
+
+The optional budgets are GiB values for managed buffers. Total RSS and device usage can exceed them. Each call starts a new process. Timings include model loading, sampling, VAE decoding and writing the intermediate PNG. They exclude downloading. Generation uses CPU RNG, six Euler steps, H3 image sigmas and guidance scale 1.0. Matching seeds across engines does not guarantee matching initial noise.
+
+For local files pass `--model /path/to/folder` or supply the folder as the first argument of `GGUFPipeline.from_pretrained`. Use the following layout.
+
+```text
+minimax_h3_image_pruned-Q8_0.gguf
+qwen3vl_32b_minimax_h3-Q4_K_M.gguf
+vae/diffusion_pytorch_model.safetensors
+```
+
+For measurements on a single NVIDIA GPU under Linux, install `nvidia-ml-py psutil` and run the benchmark from the repository root. Its logs include the prompt. The comparison script requires `scikit-image lpips` and downloads AlexNet weights on first use. Supply `--alex-weights` with zip-format LPIPS v0.1 AlexNet linear weights if PyTorch rejects the package's legacy weight file.
+
+```sh
+python -m scripts.benchmark_gguf 'A red fox in a snowy forest' \
+  --folder /path/to/folder --sd-cli /path/to/sd-cli --results ./run \
+  --max-vram 12 --max-ram 6 --size 2048 --seed 42
+python -m scripts.compare_images fox.png ./run/fox-q8.png
+```
+
+### Q8_0 benchmark
+
+One 2048 × 2048 fox image per configuration, seed 42, six steps, on separate Colab Tesla T4 sessions. The comparison uses the same prompt and the sliced BF16 image as reference.
+
+| Measurement | Sliced BF16 | Q8_0 GGUF |
+| --- | ---: | ---: |
+| Elapsed time excluding downloads | 31 min 16 s | 6 min 36 s |
+| Six denoising steps | 1,650 s | 302 s |
+| Highest sampled device-wide VRAM | 2.68 GiB | 13.01 GiB |
+| Host RAM (process RSS) | 3.03 GiB | 9.35 GiB |
+
+The GGUF measurement includes process startup and loading, while BF16 timing begins after pipeline setup. GGUF uses the Q4_K_M text encoder, stable-diffusion.cpp build 400a530, memory mapping and managed budgets of 12 GiB VRAM and 6 GiB host RAM. The engine's high-water RSS was 8.90 GiB. The table shows the highest sampled sum of engine and Python RSS, which can count shared pages twice. BF16 uses single-process peak RSS. Device memory was sampled every 250 ms for GGUF and every 10 seconds for BF16.
+
+At full resolution, RGB SSIM was 0.9457, PSNR was 24.08 dB and LPIPS (AlexNet v0.1) was 0.0659. These describe similarity for one image. The 4.74× elapsed-time ratio combines engine, precision, memory use and storage differences. It does not isolate quantization.
+
 ## Commands
 
 ### Edit the image you just generated

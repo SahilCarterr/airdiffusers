@@ -34,4 +34,8 @@ def __getattr__(name):
         from .h3 import AirPipeline
 
         return AirPipeline
+    if name == "GGUFPipeline":
+        from .gguf import GGUFPipeline
+
+        return GGUFPipeline
     raise AttributeError(name)

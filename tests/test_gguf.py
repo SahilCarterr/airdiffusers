@@ -1,0 +1,79 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PIL import Image
+
+from airdiffusers import GGUFPipeline
+from airdiffusers.gguf import FILES
+
+
+class GGUFTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for _, name, _ in FILES:
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+
+    def test_command(self):
+        prompt = "fox's forest; $(test)"
+
+        def fake(args, **kw):
+            self.assertFalse(kw.get("shell", False))
+            for flag, value in [
+                ("-p", prompt),
+                ("--seed", "42"),
+                ("--steps", "6"),
+                ("--sigmas", "minimax-h3-image"),
+                ("--cfg-scale", "1.0"),
+                ("--rng", "cpu"),
+                ("-W", "2048"),
+                ("-H", "2048"),
+                ("--max-vram", "12"),
+                ("--max-ram", "6"),
+            ]:
+                self.assertEqual(args[args.index(flag) + 1], value)
+            self.assertTrue(
+                args[args.index("--diffusion-model") + 1].endswith("Q8_0.gguf")
+            )
+            self.assertTrue(Path(args[args.index("-r") + 1]).is_file())
+            im = Image.new("RGB", (2048, 2048))
+            im.putpixel((0, 0), (0, 128, 255))
+            im.save(args[args.index("-o") + 1])
+            kw["stdout"].write(b"ok")
+            return SimpleNamespace(returncode=0)
+
+        log = self.root / "example.log"
+        with (
+            patch("airdiffusers.gguf.subprocess.run", side_effect=fake),
+            GGUFPipeline.from_pretrained(
+                self.root, sd_cli=sys.executable, max_ram=6, max_vram=12
+            ) as pipe,
+        ):
+            result = pipe(
+                prompt, seed=42, log_path=log, image=Image.new("RGB", (32, 32))
+            )
+        self.assertEqual(result.images[0].getpixel((0, 0)), (0, 128, 255))
+        self.assertEqual(log.read_text(), "ok")
+
+    def test_missing_components(self):
+        (self.root / FILES[1][1]).unlink()
+        with self.assertRaises(FileNotFoundError):
+            GGUFPipeline.from_pretrained(self.root, sd_cli=sys.executable)
+
+    def test_failed_process(self):
+        pipe = GGUFPipeline.from_pretrained(self.root, sd_cli=sys.executable)
+        with (
+            patch(
+                "airdiffusers.gguf.subprocess.run",
+                return_value=SimpleNamespace(returncode=9),
+            ),
+            self.assertRaisesRegex(RuntimeError, "exit 9"),
+        ):
+            pipe("test")
