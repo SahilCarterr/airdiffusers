@@ -10,10 +10,15 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
-dependencies = ["torch>=2.4", "safetensors>=0.4"]
-
-[project.optional-dependencies]
-h3 = ["diffusers==0.43.0", "accelerate>=1", "transformers==5.27.1", "torchvision", "Pillow"]
+dependencies = [
+    "torch>=2.4",
+    "torchvision",
+    "safetensors>=0.4",
+    "diffusers==0.43.0",
+    "accelerate>=1",
+    "transformers==5.27.1",
+    "Pillow",
+]
 
 [tool.setuptools]
 packages = ["airdiffusers"]

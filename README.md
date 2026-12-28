@@ -25,14 +25,18 @@ With attention sliced into 128 query rows, the T4 produced the same PNG byte for
 
 Use Python 3.11+ on Linux. For GPU inference, install a [CUDA build of PyTorch and matching torchvision](https://pytorch.org/get-started/locally/) in your virtual environment. The first run downloads about **135 GB** of weights. Leave extra room on an SSD and set `HF_HOME` before running if you want to move the Hugging Face cache.
 
-Install from GitHub with the `h3` extra for the pipeline and CLI dependencies.
+The default installation includes the H3 pipeline and command-line tools. Once version 0.1.0 is live on PyPI, install it with
 
 ```sh
-python -m pip install 'airdiffusers[h3] @ git+https://github.com/SahilCarterr/airdiffusers.git'
-python -m airdiffusers --help
+pip install airdiffusers
 ```
 
-Once version 0.1.0 is available on PyPI, you can also run `python -m pip install 'airdiffusers[h3]'`.
+Until then, install directly from GitHub and check the CLI.
+
+```sh
+pip install git+https://github.com/SahilCarterr/airdiffusers.git
+python -m airdiffusers --help
+```
 
 ### Generate the fox
 
@@ -112,7 +116,7 @@ python -m airdiffusers 'A lighthouse above the sea' --compression int8 --compres
 
 ## Tests
 
-From a checkout, install the development copy with `python -m pip install -e ".[h3]"`. Run the first command locally. The second is an optional GPU test.
+From a checkout, install the development copy with `python -m pip install -e .`. Run the first command locally. The second is an optional GPU test.
 
 ```sh
 python -m unittest discover -s tests -v
