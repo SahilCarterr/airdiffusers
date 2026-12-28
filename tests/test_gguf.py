@@ -77,6 +77,32 @@ class GGUFTests(unittest.TestCase):
         )
         self.assertTrue(all(c.kwargs["local_files_only"] for c in hub.call_args_list))
 
+    def test_q8_page_reuse_is_limited_to_streaming(self):
+        def pipeline(**options):
+            return AirPipeline.from_pretrained(
+                self.root, quantization="Q8_0", sd_cli=sys.executable, **options
+            )
+
+        self.assertFalse(pipeline().reuse_cache)
+        enabled = pipeline(low_memory=True)
+        disabled = pipeline(low_memory=True, reuse_cache=False)
+        self.assertTrue(enabled.reuse_cache)
+        self.assertFalse(disabled.reuse_cache)
+        self.assertEqual(enabled.command, disabled.command)
+        self.assertEqual(enabled.transformer_path, self.root / FILES[0][1])
+        with (
+            patch("airdiffusers.gguf.reuse_pages") as reuse,
+            patch(
+                "airdiffusers.gguf.subprocess.run",
+                return_value=SimpleNamespace(returncode=1),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            enabled("fox", log_path=self.root / "run.log")
+        reuse.assert_called_once_with(
+            enabled.transformer_path, self.root / "run.log", True
+        )
+
     def test_low_memory_profile(self):
         def command(**kwargs):
             return GGUFPipeline.from_pretrained(

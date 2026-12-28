@@ -25,7 +25,7 @@ def main():
     parser.add_argument(
         "--no-reuse-cache",
         action="store_true",
-        help="Disable Linux Q4 file cache reuse",
+        help="Disable Linux GGUF file cache reuse",
     )
     parser.add_argument("--max-vram", type=float, help="GGUF GPU memory budget in GiB")
     parser.add_argument("--max-ram", type=float, help="GGUF host weight budget in GiB")

@@ -140,11 +140,29 @@ To measure a repeat, add `--cache-prompt` to the Q4 low-memory benchmark command
 
 In one Colab T4 test with the default Q4 memory budgets, the 2048 × 2048 fox took 322.68 seconds on the first call and 235.16 seconds on the repeat. Both PNGs matched the earlier seed-42 baseline byte for byte. The repeat skipped 70.26 seconds of encoding. Sampling also varied from 205.37 to 189.17 seconds. The repeat peaked at 2.17 GiB of device-wide VRAM and 0.93 GiB of combined Python and engine RSS sampled every 250 ms, excluding OS file cache. A new prompt still incurs encoding.
 
-### Linux Q4 file cache reuse
+### Linux GGUF file cache reuse
 
-With `low_memory=True`, UD-Q4_K_XL on Linux now reuses file cache pages between denoising steps. It checks which weight blocks are already resident with `mincore` and uses `sendfile` to mark a subset as recently used. The OS can reclaim these pages. They consume system memory outside process RSS and compete with other cached files. No weights are requantized.
+With `low_memory=True`, both Q8_0 and UD-Q4_K_XL on Linux reuse file cache pages between denoising steps. It checks which weight blocks are already resident with `mincore` and uses `sendfile` to mark a subset as recently used. The OS can reclaim these pages. They consume system memory outside process RSS and compete with other cached files. No weights are requantized.
 
 The helper skips files owned by another user, machines reporting under 3 GiB of available memory, and checkpoints that already fit in available memory. Disabling it can help on fast storage or shared hosts. Use `reuse_cache=False` in Python or `--no-reuse-cache` with the CLI or benchmark script.
+
+#### Q8_0 results
+
+On one Colab Tesla T4 with 12 GiB of system memory, we compared two runs of the same 2048 × 2048 fox prompt, seed 42, six Euler steps, CUDA Flash Attention and 32 MiB attention groups. The Q8_0 transformer started with zero resident pages in each run. Both used the same cached checkpoint files, 2.5 GiB GPU and 0.5 GiB host buffer targets. Times include loading and exclude downloads.
+
+| Measurement | Reuse off | Reuse on |
+| --- | ---: | ---: |
+| Generation | 617.39 s | 474.67 s |
+| Denoising | 517.67 s | 374.25 s |
+| Storage reads | 144.35 GB | 103.00 GB |
+| Peak device-wide VRAM | 3.50 GiB | 3.50 GiB |
+| Peak combined process RSS | 1.88 GiB | 1.88 GiB |
+
+The optimized run took 23.1% less time and read 28.6% fewer bytes. Both PNGs matched the previous Q8_0 output byte for byte. The benchmark uses Linux block input counters for Python and the engine during generation. The 250 ms memory samples exclude reclaimable OS file cache from process RSS.
+
+Storage speed and cache state matter. In a separate pair without resetting the transformer cache, the enabled run took 473.23 s and the following disabled run took 463.90 s. The second run could reuse pages already in memory. To disable the helper use `reuse_cache=False` or `--no-reuse-cache`.
+
+#### Q4 results
 
 One run per setting in the same Colab T4 session, 12 GiB system memory, 2048 × 2048 fox, seed 42, six steps, CUDA Flash Attention and the original 32 MiB attention groups. Times exclude downloads. Before measurements came from the earlier runs in this session. Cache state and disk throughput can vary.
 
@@ -187,7 +205,7 @@ The GGUF measurement includes process startup and loading, while BF16 timing beg
 
 At full resolution, RGB SSIM was 0.9457, PSNR was 24.08 dB and LPIPS (AlexNet v0.1) was 0.0659. These describe similarity for one image. The 4.74× elapsed-time ratio combines engine, precision, memory use and storage differences. It does not isolate quantization.
 
-### Q8_0 low-memory results
+### Q8_0 low-memory results before file cache reuse
 
 Both runs used the same Colab Tesla T4, Q8_0 transformer, Q4_K_M text encoder, VAE, fox prompt, seed 42, six steps and 2048 × 2048 resolution. Each configuration ran once.
 

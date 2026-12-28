@@ -98,7 +98,7 @@ class GGUFPipeline:
         pipe.quantization = quantization
         pipe.prompt_cache = PromptCache() if cache_prompt else None
         pipe.transformer_path = paths[0].absolute()
-        pipe.reuse_cache = reuse_cache and low_memory and quantization == "UD-Q4_K_XL"
+        pipe.reuse_cache = reuse_cache and low_memory
         pipe.command = [
             str(Path(binary).absolute()),
             "--diffusion-model",

@@ -15,6 +15,15 @@ from airdiffusers import AirPipeline
 from airdiffusers.gguf import MODEL, TRANSFORMERS
 
 
+def storage_read_bytes():
+    # Linux reports ru_inblock in 512-byte units. Include the cache worker
+    # (parent process) and reaped engine, excluding earlier setup and priming.
+    return 512 * sum(
+        resource.getrusage(who).ru_inblock
+        for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prompt")
@@ -26,7 +35,7 @@ def main():
     parser.add_argument(
         "--no-reuse-cache",
         action="store_true",
-        help="Disable Linux Q4 file cache reuse",
+        help="Disable Linux GGUF file cache reuse",
     )
     parser.add_argument(
         "--cache-prompt",
@@ -120,6 +129,7 @@ def main():
         settings["execution"] = "DGL text-to-image with one priming call"
     (out / "settings.json").write_text(json.dumps(settings, indent=2, default=str))
     thread = threading.Thread(target=monitor)
+    before_reads = storage_read_bytes()
     thread.start()
     try:
         result = pipe(
@@ -133,9 +143,11 @@ def main():
         done.set()
         thread.join()
         nv.nvmlShutdown()
+    read_bytes = storage_read_bytes() - before_reads
     filename = "fox-q8.png" if args.quantization == "Q8_0" else "fox-ud-q4_k_xl.png"
     result.images[0].save(out / filename)
     metrics = {
+        "storage_read_bytes": read_bytes,
         "seconds_including_model_load": result.seconds,
         "engine_peak_rss_bytes": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
         * 1024,

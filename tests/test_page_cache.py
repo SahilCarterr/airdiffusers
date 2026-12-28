@@ -18,6 +18,12 @@ class PageCacheTests(unittest.TestCase):
             ):
                 self.assertEqual(page_cache._stride(13 << 30), expected)
 
+    def test_q8_budget_on_colab(self):
+        with patch.object(
+            Path, "read_text", return_value=f"MemAvailable: {11 << 20} kB"
+        ):
+            self.assertEqual(page_cache._stride(22_026_760_928), 5)
+
     def test_disabled(self):
         with patch.object(threading, "Thread") as thread:
             with page_cache.reuse_pages("absent", "absent", False):
