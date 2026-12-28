@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "airdiffusers"
+version = "0.1.0.dev0"
+description = "Experimental disk streaming for diffusion transformer blocks"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.4", "safetensors>=0.4"]
+
+[project.optional-dependencies]
+h3 = ["diffusers==0.43.0", "accelerate>=1"]
+
+[tool.setuptools]
+packages = ["airdiffusers"]
