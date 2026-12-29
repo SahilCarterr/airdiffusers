@@ -21,6 +21,61 @@ ENCODER = "qwen3.5_27b_w4a8_int.safetensors"
 AUDIO_SHA = "0362dc7e96566869747dbe079b0a6d71c090b0a3a5d5077779e7be17c096d9d5"
 
 
+DMD2_FILE = "loras/magi2_dmd2_v3_4-6step_WIP_g0042.safetensors"
+DMD2_REVISION = "0600584bbf791d5372c2e45b8014d14acc8c8541"
+DMD2_SHA = "585b6825aece1ddd41f399cbbce8c6ce0b1e72c09ab2717adb2a31f92e521091"
+
+
+def _adapter(root, lora, offline):
+    if lora != "dmd2":
+        path = Path(lora).expanduser().resolve()
+        if path.suffix != ".safetensors":
+            raise ValueError("Use lora='dmd2' or a local MAGI-2 .safetensors file")
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        return path
+    path = root / DMD2_FILE
+    if not path.is_file():
+        if offline:
+            raise FileNotFoundError(path)
+        from huggingface_hub import hf_hub_download
+
+        hf_hub_download(MODELS[1], DMD2_FILE, revision=DMD2_REVISION, local_dir=root)
+    with path.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != DMD2_SHA:
+            raise ValueError(f"Invalid DMD2 checksum. Remove {path} and retry.")
+    return path
+
+
+def _lora_runner(runner):
+    """Expose the native LoRA loader without changing the cached base CLI."""
+    source = runner.read_text()
+    parser = '    ap.add_argument("--output", required=True)'
+    sample = "    samples = pipeline.sample_latents("
+    if source.count(parser) != 1 or source.count(sample) != 1:
+        raise RuntimeError("Unexpected MAGI-2 LoRA runner source")
+    source = source.replace(
+        parser,
+        parser
+        + """
+    ap.add_argument("--lora", required=True)
+    ap.add_argument("--lora-strength", type=float, required=True)""",
+    ).replace(
+        sample,
+        '    model_bundle["loras"] = [{"path": args.lora, "strength": args.lora_strength}]\n'
+        + sample,
+    )
+    target = runner.with_name(
+        "cli_lora_" + hashlib.sha256(source.encode()).hexdigest()[:16] + ".py"
+    )
+    if not target.exists():
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            script = Path(tmp) / target.name
+            script.write_text(source)
+            script.replace(target)
+    return target
+
+
 def _ffmpeg():
     import imageio_ffmpeg
 
@@ -112,6 +167,8 @@ class MAGI2Pipeline:
         model=None,
         *,
         quantization="qtip2",
+        lora=None,
+        lora_strength=1.0,
         cache_dir=None,
         ram_cache_gb=0,
         vram_cache_gb=0,
@@ -122,6 +179,10 @@ class MAGI2Pipeline:
     ):
         if (model is not None and str(model) not in MODELS) or quantization != "qtip2":
             raise ValueError("MAGI-2 supports quantization='qtip2' only")
+        if not math.isfinite(lora_strength) or lora_strength == 0:
+            raise ValueError("lora_strength must be finite and nonzero")
+        if lora is None and lora_strength != 1:
+            raise ValueError("lora_strength requires lora")
         for value in (ram_cache_gb, vram_cache_gb):
             if not math.isfinite(value) or value < 0:
                 raise ValueError("Cache sizes must be finite and nonnegative")
@@ -156,6 +217,10 @@ class MAGI2Pipeline:
                 ):
                     raise RuntimeError("optimize_t4 requires a CUDA SM75 device")
                 runner = tuned_runner(runner)
+            adapter = None
+            if lora is not None:
+                adapter = _adapter(root, lora, local_files_only)
+                runner = _lora_runner(runner)
             subprocess.run(
                 [sys.executable, str(runner), "--help"],
                 check=True,
@@ -174,11 +239,25 @@ class MAGI2Pipeline:
             direct_io,
             low_memory,
             optimize_t4,
+            adapter,
+            lora_strength,
+            lora == "dmd2",
         )
 
     def __init__(
-        self, root, runner, ram, vram, direct_io, low_memory=True, optimize_t4=False
+        self,
+        root,
+        runner,
+        ram,
+        vram,
+        direct_io,
+        low_memory=True,
+        optimize_t4=False,
+        lora=None,
+        lora_strength=1.0,
+        dmd2=False,
     ):
+        self.lora, self.lora_strength, self.dmd2 = lora, lora_strength, dmd2
         self.optimize_t4 = optimize_t4
         self.low_memory = low_memory
         self.root, self.runner = root, runner
@@ -193,12 +272,14 @@ class MAGI2Pipeline:
         height=352,
         duration=5,
         fps=12.5,
-        steps=16,
+        steps=None,
         seed=42,
         reuse_experts=False,
         cache_prompt=False,
     ):
         """Generate one MP4 with sound and return its absolute path."""
+        if steps is None:
+            steps = (6 if width * height <= 640 * 352 else 8) if self.dmd2 else 16
         if (reuse_experts or cache_prompt) and not self.optimize_t4:
             raise ValueError("Expert or prompt reuse requires optimize_t4=True")
         if not prompt.strip():
@@ -257,6 +338,15 @@ class MAGI2Pipeline:
                 "--output",
                 str(tmp / "clip.mp4"),
             ]
+            if self.lora is not None:
+                cmd.extend(
+                    [
+                        "--lora",
+                        str(self.lora),
+                        "--lora-strength",
+                        str(self.lora_strength),
+                    ]
+                )
             if self.low_memory:
                 cmd.extend(
                     [

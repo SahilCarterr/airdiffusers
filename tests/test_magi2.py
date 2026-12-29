@@ -82,6 +82,108 @@ class MAGI2Tests(unittest.TestCase):
                 magi2._weights(self.root, False)
             download.assert_not_called()
 
+    def test_dmd2_is_optional_pinned_and_checked_offline(self):
+        import hashlib
+
+        target = self.root / magi2.DMD2_FILE
+        target.parent.mkdir()
+        with (
+            patch("huggingface_hub.hf_hub_download") as download,
+            patch.object(magi2, "DMD2_SHA", hashlib.sha256(b"adapter").hexdigest()),
+        ):
+            with self.assertRaises(FileNotFoundError):
+                magi2._adapter(self.root, "dmd2", True)
+            download.assert_not_called()
+            download.side_effect = lambda *a, **k: target.write_bytes(b"adapter")
+            self.assertEqual(magi2._adapter(self.root, "dmd2", False), target)
+            download.assert_called_once_with(
+                magi2.MODELS[1],
+                magi2.DMD2_FILE,
+                revision=magi2.DMD2_REVISION,
+                local_dir=self.root,
+            )
+            self.assertEqual(magi2._adapter(self.root, "dmd2", True), target)
+            target.write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                magi2._adapter(self.root, "dmd2", True)
+
+    def test_adapter_runner_forwards_to_native_loader(self):
+        import runpy
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        src = """def main(ap, args, pipeline):
+    ap.add_argument("--output", required=True)
+    model_bundle = {}
+    samples = pipeline.sample_latents(model_bundle)
+"""
+        self.pipe.runner.write_text(src)
+        script = magi2._lora_runner(self.pipe.runner)
+        self.assertEqual(self.pipe.runner.read_text(), src)
+        self.assertEqual(magi2._lora_runner(self.pipe.runner), script)
+
+        ns = runpy.run_path(str(script))
+        args = SimpleNamespace(lora="adapter.safetensors", lora_strength=0.75)
+        pipeline = Mock()
+        ns["main"](Mock(), args, pipeline)
+        pipeline.sample_latents.assert_called_once_with(
+            {"loras": [{"path": args.lora, "strength": 0.75}]}
+        )
+
+    def test_adapter_steps_and_arguments(self):
+        path = self.root / "example.safetensors"
+        path.touch()
+        self.assertEqual(magi2._adapter(self.root, path, True), path)
+        with self.assertRaises(ValueError):
+            MAGI2Pipeline.from_pretrained(lora_strength=0.75)
+        with self.assertRaises(ValueError):
+            MAGI2Pipeline.from_pretrained(lora="dmd2", lora_strength=float("inf"))
+        with self.assertRaises(ValueError):
+            magi2._adapter(self.root, "adapter.pt", True)
+        with self.assertRaises(FileNotFoundError):
+            magi2._adapter(self.root, "bad.safetensors", True)
+
+        def run(args, **kw):
+            if "--output" in args:
+                Path(args[args.index("--output") + 1]).write_bytes(b"clip")
+
+        with (
+            patch.object(magi2, "_backend", return_value=self.pipe.runner),
+            patch.object(magi2, "_weights"),
+            patch.object(magi2, "_adapter", return_value=path),
+            patch.object(magi2, "_lora_runner", return_value=self.root / "lora.py"),
+            patch("torch.cuda.is_available", return_value=True),
+            patch("subprocess.run", side_effect=run) as invoke,
+        ):
+            for lora, w, h, steps, expected in [
+                ("dmd2", 640, 352, None, 6),
+                ("dmd2", 896, 512, None, 8),
+                ("dmd2", 1280, 720, None, 8),
+                ("dmd2", 640, 352, 8, 8),
+                (path, 640, 352, None, 16),
+                (None, 640, 352, None, 16),
+            ]:
+                pipe = AirPipeline.from_pretrained(
+                    "sand-ai/MAGI-2",
+                    cache_dir=self.root,
+                    lora=lora,
+                    lora_strength=0.75 if lora else 1.0,
+                )
+                pipe.generate(
+                    "fight",
+                    width=w,
+                    height=h,
+                    steps=steps,
+                    output=self.root / "fight.mp4",
+                )
+                cmd = invoke.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("--steps") + 1], str(expected))
+                if lora:
+                    self.assertEqual(cmd[cmd.index("--lora") + 1], str(path))
+                    self.assertEqual(cmd[cmd.index("--lora-strength") + 1], "0.75")
+                else:
+                    self.assertNotIn("--lora", cmd)
+
     def test_generate(self):
         def run(args, **kw):
             self.assertIn("--prompt=--waves", args)

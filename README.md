@@ -393,6 +393,42 @@ Low-memory mode uses 16 experts per batch, chunks of 512 tokens and 256-pixel de
 
 A one-step Colab T4 test (256×144, 12.5 fps, seed 42, no extra weight caches) exported 13 H.264 frames and stereo AAC in 431 seconds after setup. Sampled GPU usage peaked at 4,039 MiB and the runner reported 24.87 GiB peak RSS including file-backed pages. This verifies the export path only.
 
+### Six-step video with the DMD2 LoRA
+
+Pass `lora="dmd2"` to download the [community DMD2 v3 g0042 adapter](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/0600584bbf791d5372c2e45b8014d14acc8c8541/DISTILL_LORAS.md). AirDiffusers verifies the 113 MB file against a pinned SHA-256 digest and reuses the QTIP base model. The adapter is experimental. Use the GitHub installation command above.
+
+| Resolution | Without LoRA | With DMD2 |
+| --- | ---: | ---: |
+| 640 × 352 | 16 steps | 6 steps |
+| 896 × 512 | 16 steps | 8 steps |
+| 1280 × 720 | 16 steps | 8 steps |
+
+These are the defaults when you omit `steps`. DMD2 uses six steps up to 640 × 352 pixels by area and eight above that. Set `steps=8` in `generate` to try more detail at the smaller size. Higher resolutions need more memory and time. The following settings target a Colab T4. Omit `optimize_t4=True` on newer CUDA GPUs.
+
+```python
+from airdiffusers import AirPipeline
+
+pipe = AirPipeline.from_pretrained(
+    "sand-ai/MAGI-2",
+    quantization="qtip2",
+    lora="dmd2",
+    lora_strength=1.0,
+    optimize_t4=True,
+    ram_cache_gb=0,
+    vram_cache_gb=3.5,
+    cache_dir="/content/magi2-qtip2",
+)
+path = pipe.generate(
+    "Two adult kickboxers spar in a sunlit dojo. Red kicks, blue blocks "
+    "and counters. Wide shot, quick footwork and sharp glove impacts.",
+    width=640, height=352, duration=5, fps=12.5, seed=42,
+    output="fight.mp4",
+)
+print(path)
+```
+
+You can also pass a local MAGI-2 `.safetensors` path to `lora`. Local adapters use 16 steps unless you specify a step count. The loader expects the community runner's grouped linear `lora_A` and `lora_B` pairs. Use a unique filename for each custom adapter when resuming, because the runner identifies adapters by filename and strength. With `local_files_only=True`, the built-in adapter must already be cached. Omit `lora` to run the base model.
+
 ### T4 performance options
 
 For a high-RAM Colab T4, use the same local installation above. This example uses a 24 GiB host weight cache and a 3.5 GiB GPU weight cache on a 51 GiB VM. Allow additional memory for the model, intermediate tensors, file-backed pages and the audio/video decoders.
