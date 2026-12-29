@@ -2,13 +2,14 @@
   <img src="https://raw.githubusercontent.com/SahilCarterr/airdiffusers/main/assets/airdiffusers.png" width="156" alt="AirDiffusers rocket lifting off from a golden cloud">
 </p>
 <h1 align="center">AirDiffusers</h1>
-<p align="center"><strong>Generate and edit images with MiniMax H3 by streaming model weights from disk.</strong></p>
+<p align="center"><strong>Stream model weights from disk for MiniMax H3 images and MAGI-2 videos.</strong></p>
 <p align="center">
   <a href="https://pypi.org/project/airdiffusers/"><img src="https://img.shields.io/pypi/v/airdiffusers" alt="PyPI version"></a>
   <img src="https://img.shields.io/pypi/pyversions/airdiffusers" alt="Supported Python versions">
 </p>
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
+  <a href="#magi-2-video">MAGI-2 video</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#python">Python</a> ·
   <a href="#full-checkpoint-benchmark">T4 benchmark</a> ·
@@ -356,3 +357,66 @@ Use `python -m scripts.benchmark_block /path/to/snapshot` to compare peak CUDA a
 ## Attribution and model terms
 
 AirDiffusers adapts layer hooks, prefetching and memory-mapped embeddings from [AirLLM](https://github.com/lyogavin/airllm). See [NOTICE](https://github.com/SahilCarterr/airdiffusers/blob/main/NOTICE) and [the Apache 2.0 license](https://github.com/SahilCarterr/airdiffusers/blob/main/LICENSE) for AirLLM code attribution. Model weights are downloaded separately and use the [MiniMax H3 Image community license](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE).
+
+
+## MAGI-2 video
+
+Experimental text-to-video support uses the [community standalone runner](https://github.com/alisson-anjos/MAGI-2-ComfyUI/tree/933c6e907f3ecfbf4e5faac0ecc0f362f9d53115) and [QTIP TCQ 2-bit checkpoint](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI). Review the [MAGI community license](https://huggingface.co/sand-ai/MAGI-2/blob/main/LICENSE) before use. The external runner and weights have their own licenses.
+
+On Linux with CUDA, Git and Python 3.11+, install the MAGI-2 extra from GitHub.
+
+```sh
+python -m pip install --upgrade 'airdiffusers[magi2] @ git+https://github.com/SahilCarterr/airdiffusers.git@main'
+```
+
+```python
+from airdiffusers import AirPipeline
+
+pipe = AirPipeline.from_pretrained(
+    "sand-ai/MAGI-2",
+    quantization="qtip2",
+    low_memory=True,
+    ram_cache_gb=0,
+    vram_cache_gb=0,
+)
+path = pipe.generate(
+    "A lighthouse beam sweeps across blue waves at dusk. Wind and surf.",
+    output="lighthouse.mp4",
+    width=640, height=352, duration=5, fps=12.5, steps=16, seed=42,
+)
+print(path)
+```
+
+For `sand-ai/MAGI-2` and `Alissonerdx/MAGI-2-ComfyUI`, `from_pretrained` defaults to `quantization="qtip2"`. The first call fetches a pinned Git revision and runs its Python CLI in a subprocess. It downloads 38 compressed shards (127.84 GiB), a W4A8 Qwen encoder, tokenizer and audio/video decoders. Budget 160 GiB of free local disk for the 145.8 GiB download and temporary files. AirDiffusers skips the original BF16 model and the single-file duplicate. Use a private, trusted cache directory because it stores executable code. The default is `~/.cache/airdiffusers/magi2-qtip2`. Set `cache_dir` to change it or `local_files_only=True` to reuse a complete installation offline.
+
+Low-memory mode uses 16 experts per batch, chunks of 512 tokens and 256-pixel decode tiles. Set `low_memory=False` for the runner's default batch, chunk and tile settings. The cache values specify extra GiB of retained weights. Activations, buffers and the OS page cache also consume memory. Increase the caches only when there is headroom. Buffered reads are the default. Try `direct_io=True` on a compatible local NVMe filesystem. Each call starts a separate process and returns the saved MP4 path. The adapter aligns Qwen's requested hidden state with the third-from-last state consumed by the community encoder under Transformers 5.27.1.
+
+A one-step Colab T4 test (256×144, 12.5 fps, seed 42, no extra weight caches) exported 13 H.264 frames and stereo AAC in 431 seconds after setup. Sampled GPU usage peaked at 4,039 MiB and the runner reported 24.87 GiB peak RSS including file-backed pages. This verifies the export path only.
+
+### T4 performance options
+
+For a high-RAM Colab T4, use the same local installation above. This example uses a 24 GiB host weight cache and a 3.5 GiB GPU weight cache on a 51 GiB VM. Allow additional memory for the model, intermediate tensors, file-backed pages and the audio/video decoders.
+
+```python
+from airdiffusers import AirPipeline
+
+pipe = AirPipeline.from_pretrained(
+    "sand-ai/MAGI-2",
+    quantization="qtip2",
+    optimize_t4=True,
+    ram_cache_gb=24,
+    vram_cache_gb=3.5,
+    cache_dir="/content/magi2-qtip2",
+)
+path = pipe.generate(
+    "A lighthouse beam sweeps over blue waves at dusk. Wind and surf.",
+    width=640, height=352, duration=5, fps=12.5, steps=16, seed=42,
+    cache_prompt=True, reuse_experts=True, output="lighthouse.mp4",
+)
+```
+
+- `optimize_t4=True` selects a separate SM75 runner. It unpacks active QTIP experts in groups with Triton, multiplies their routed rows with FP16 cuBLAS and returns BF16 outputs. It also uses memory-efficient attention with FP16 inputs. These changes can affect numerical results. The regular backend stays available.
+- Buffered reads let Linux retain compressed pages between denoising steps. With the host cache set to zero the runner refreshes resident blocks near the end of the model. The OS may reclaim them. Direct I/O is incompatible with this option.
+- `cache_prompt=True` saves one prompt embedding in the tuned backend directory. Treat this file as private. This helps repeated generations with the same prompt and unchanged encoder.
+- `reuse_experts=True` enables the community runner's approximate expert reuse schedule. For 16 steps, steps 5, 7, 9, 11, 13 and 15 can reuse the previous routed outputs. Attention, shared layers and audio continue to run. This may change motion or detail. Leave reuse off to recompute every step.
+- For long runs, set the environment variable `AIR_MAGI_RESUME=1` before generation to enable the community runner's automatic step checkpoints. Use a private cache and only resume your own trusted checkpoints. The runner loads them with Python pickle. They live under `pipe.runner.parent / "checkpoints"`. Copy them off ephemeral storage to protect against VM loss. The previous expert outputs stay in memory and may need recomputation after resuming.

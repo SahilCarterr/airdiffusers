@@ -2,6 +2,10 @@
 
 
 def __getattr__(name):
+    if name == "MAGI2Pipeline":
+        from .magi2 import MAGI2Pipeline
+
+        return MAGI2Pipeline
     if name == "DiskBlock":
         from .disk_block import DiskBlock
 
@@ -14,10 +18,19 @@ def __getattr__(name):
 
 
 class AirPipeline:
-    """Choose the H3 pipeline without importing torch for GGUF users."""
+    """Select a pipeline without eagerly importing torch."""
 
     @staticmethod
     def from_pretrained(model=None, *, quantization=None, **options):
+        from .magi2 import MODELS, MAGI2Pipeline
+
+        if str(model) in MODELS or (model is None and quantization == "qtip2"):
+            return MAGI2Pipeline.from_pretrained(
+                model,
+                quantization="qtip2" if quantization is None else quantization,
+                **options,
+            )
+
         from .gguf import MODEL, GGUFPipeline
 
         if str(model) == MODEL or quantization is not None:

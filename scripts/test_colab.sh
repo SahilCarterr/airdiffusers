@@ -7,7 +7,7 @@ python3 - "$tmp/run.py" <<'PY'
 from pathlib import Path
 import sys
 
-files = {str(p): p.read_text() for d in ("airdiffusers", "tests") for p in Path(d).glob("*.py")}
+files = {str(p): p.read_text() for d in ("airdiffusers", "tests") for p in Path(d).glob("*") if p.suffix in (".py", ".json")}
 Path(sys.argv[1]).write_text(f"files = {files!r}\n" + """
 from pathlib import Path
 import os

@@ -1,0 +1,92 @@
+[
+  {
+    "repo": "Alissonerdx/MAGI-2-ComfyUI",
+    "revision": "0fd05d2eff169e8bc7d0de87eb60e5b938e8ef0f",
+    "folder": ".",
+    "files": {
+      "LICENSE": 25277,
+      "NOTICE": 10186,
+      "audio_latent_stats.safetensors": 672,
+      "qtip_2bit_sharded/model-00001-of-00038.safetensors": 2752304878,
+      "qtip_2bit_sharded/model-00002-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00003-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00004-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00005-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00006-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00007-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00008-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00009-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00010-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00011-of-00038.safetensors": 3718416764,
+      "qtip_2bit_sharded/model-00012-of-00038.safetensors": 3718416780,
+      "qtip_2bit_sharded/model-00013-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00014-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00015-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00016-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00017-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00018-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00019-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00020-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00021-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00022-of-00038.safetensors": 3718416764,
+      "qtip_2bit_sharded/model-00023-of-00038.safetensors": 3718416780,
+      "qtip_2bit_sharded/model-00024-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00025-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00026-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00027-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00028-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00029-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00030-of-00038.safetensors": 3718416804,
+      "qtip_2bit_sharded/model-00031-of-00038.safetensors": 4009976246,
+      "qtip_2bit_sharded/model-00032-of-00038.safetensors": 3718416740,
+      "qtip_2bit_sharded/model-00033-of-00038.safetensors": 3718416740,
+      "qtip_2bit_sharded/model-00034-of-00038.safetensors": 3718416740,
+      "qtip_2bit_sharded/model-00035-of-00038.safetensors": 3718416740,
+      "qtip_2bit_sharded/model-00036-of-00038.safetensors": 3718416740,
+      "qtip_2bit_sharded/model-00037-of-00038.safetensors": 4077081628,
+      "qtip_2bit_sharded/model-00038-of-00038.safetensors": 4718944,
+      "qtip_2bit_sharded/model.safetensors.index.json": 213559,
+      "qwen3.5_27b_w4a8_int.safetensors": 18253926187
+    }
+  },
+  {
+    "repo": "Qwen/Qwen3.5-27B",
+    "revision": "81a287ca484a5e71148f5beb7f367bb5286d70f9",
+    "folder": "text_encoder",
+    "files": {
+      "LICENSE": 11343,
+      "chat_template.jinja": 7756,
+      "config.json": 4134,
+      "generation_config.json": 244,
+      "merges.txt": 3353259,
+      "preprocessor_config.json": 390,
+      "tokenizer.json": 12807982,
+      "tokenizer_config.json": 16710,
+      "video_preprocessor_config.json": 385,
+      "vocab.json": 6722759
+    }
+  },
+  {
+    "repo": "sand-ai/MAGI-2-TurboVAED",
+    "revision": "e71461270f40d2d3f0105961213ba959e06d668b",
+    "folder": "turbo_vae",
+    "files": {
+      "LICENSE": 25277,
+      "NOTICE": 10186,
+      "config.json": 700,
+      "model.safetensors": 428501176
+    }
+  },
+  {
+    "repo": "earlab/EAR_VAE",
+    "revision": "5950873f1bca6d105fb873af8b68f43b05380093",
+    "folder": "ear_vae",
+    "files": {
+      "LICENSE": 11357,
+      "config.json": 890,
+      "config/ear_vae_v2.json": 666,
+      "config/model_config.json": 665,
+      "pretrained_weight/ear_vae_44k.pyt": 591453838
+    }
+  }
+]
