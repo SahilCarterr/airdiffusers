@@ -21,7 +21,7 @@ AirDiffusers loads one transformer block at a time from disk and releases its we
 
 ## Quickstart
 
-Install from [PyPI](https://pypi.org/project/airdiffusers/) in a Python 3.11+ environment. The package includes the H3 pipeline and CLI.
+Install from [PyPI](https://pypi.org/project/airdiffusers/) in a Python 3.11+ environment. The package includes the H3 pipeline and CLI. For [MAGI-2 video](#magi-2-video), install the optional dependencies with `python -m pip install --upgrade "airdiffusers[magi2]"`.
 
 ```sh
 pip install airdiffusers
@@ -72,7 +72,7 @@ vae/diffusion_pytorch_model.safetensors
 
 ### MiniMax H3 Image UD-Q4_K_XL
 
-Install the checkout with `python -m pip install .` for this example. Select [Unsloth's 13.61 GB transformer](https://huggingface.co/unsloth/MiniMax-H3-Image-GGUF/blob/main/minimax_h3_image_pruned-UD-Q4_K_XL.gguf) by name. This replaces only the 22.03 GB Q8_0 file. The same Q4_K_M text encoder and VAE bring the total to 34.16 GB. Existing cached components are reused. For a local folder, replace the first file above with `minimax_h3_image_pruned-UD-Q4_K_XL.gguf`.
+Select [Unsloth's 13.61 GB transformer](https://huggingface.co/unsloth/MiniMax-H3-Image-GGUF/blob/main/minimax_h3_image_pruned-UD-Q4_K_XL.gguf) by name. This replaces only the 22.03 GB Q8_0 file. The same Q4_K_M text encoder and VAE bring the total to 34.16 GB. Existing cached components are reused. For a local folder, replace the first file above with `minimax_h3_image_pruned-UD-Q4_K_XL.gguf`.
 
 ```python
 from airdiffusers import AirPipeline
@@ -363,10 +363,10 @@ AirDiffusers adapts layer hooks, prefetching and memory-mapped embeddings from [
 
 Experimental text-to-video support uses the [community standalone runner](https://github.com/alisson-anjos/MAGI-2-ComfyUI/tree/933c6e907f3ecfbf4e5faac0ecc0f362f9d53115) and [QTIP TCQ 2-bit checkpoint](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI). Review the [MAGI community license](https://huggingface.co/sand-ai/MAGI-2/blob/main/LICENSE) before use. The external runner and weights have their own licenses.
 
-On Linux with CUDA, Git and Python 3.11+, install the MAGI-2 extra from GitHub.
+On Linux with CUDA, Git and Python 3.11+, install the MAGI-2 extra from PyPI.
 
 ```sh
-python -m pip install --upgrade 'airdiffusers[magi2] @ git+https://github.com/SahilCarterr/airdiffusers.git@main'
+python -m pip install --upgrade "airdiffusers[magi2]"
 ```
 
 ```python
@@ -395,7 +395,7 @@ A one-step Colab T4 test (256×144, 12.5 fps, seed 42, no extra weight caches) e
 
 ### Six-step video with the DMD2 LoRA
 
-Pass `lora="dmd2"` to download the [community DMD2 v3 g0042 adapter](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/0600584bbf791d5372c2e45b8014d14acc8c8541/DISTILL_LORAS.md). AirDiffusers verifies the 113 MB file against a pinned SHA-256 digest and reuses the QTIP base model. The adapter is experimental. Use the GitHub installation command above.
+Pass `lora="dmd2"` to download the [community DMD2 v3 g0042 adapter](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/0600584bbf791d5372c2e45b8014d14acc8c8541/DISTILL_LORAS.md). AirDiffusers verifies the 113 MB file against a pinned SHA-256 digest and reuses the QTIP base model. The adapter is experimental. Use the MAGI-2 installation command above.
 
 | Resolution | Without LoRA | With DMD2 |
 | --- | ---: | ---: |
