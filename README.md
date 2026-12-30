@@ -2,13 +2,14 @@
   <img src="https://raw.githubusercontent.com/SahilCarterr/airdiffusers/main/assets/airdiffusers.png" width="156" alt="AirDiffusers rocket lifting off from a golden cloud">
 </p>
 <h1 align="center">AirDiffusers</h1>
-<p align="center"><strong>Stream model weights from disk for MiniMax H3 images and MAGI-2 videos.</strong></p>
+<p align="center"><strong>Generate MiniMax H3 images and videos and MAGI-2 videos with limited GPU memory.</strong></p>
 <p align="center">
   <a href="https://pypi.org/project/airdiffusers/"><img src="https://img.shields.io/pypi/v/airdiffusers" alt="PyPI version"></a>
   <img src="https://img.shields.io/pypi/pyversions/airdiffusers" alt="Supported Python versions">
 </p>
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
+  <a href="#minimax-h3-video">MiniMax H3 video</a> ·
   <a href="#magi-2-video">MAGI-2 video</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#python">Python</a> ·
@@ -358,6 +359,41 @@ Use `python -m scripts.benchmark_block /path/to/snapshot` to compare peak CUDA a
 
 AirDiffusers adapts layer hooks, prefetching and memory-mapped embeddings from [AirLLM](https://github.com/lyogavin/airllm). See [NOTICE](https://github.com/SahilCarterr/airdiffusers/blob/main/NOTICE) and [the Apache 2.0 license](https://github.com/SahilCarterr/airdiffusers/blob/main/LICENSE) for AirLLM code attribution. Model weights are downloaded separately and use the [MiniMax H3 Image community license](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE).
 
+
+## MiniMax H3 video
+
+Install from GitHub with Git and a CUDA build of PyTorch on Linux.
+
+```bash
+python -m pip install "airdiffusers[h3video] @ git+https://github.com/SahilCarterr/airdiffusers.git"
+```
+
+```python
+from airdiffusers import AirPipeline
+
+pipe = AirPipeline.from_pretrained(
+    "MiniMaxAI/MiniMax-H3",
+    quantization="int8",
+    cache_dir="./h3-cache",
+)
+path = pipe.generate(
+    "An adult swordswoman parries a robot's punch with a glowing green sword. "
+    "She leaps over its shoulder as sparks rain down on an empty city avenue.",
+    width=640,
+    height=352,
+    duration=15,
+    seed=42,
+    context_frames=124,
+    output="action.mp4",
+)
+print(path)
+```
+
+This text-to-video path downloads about 41 GB of weights on first use. Allow extra space for dependencies and temporary files. AirDiffusers loads the NVFP4 Qwen3-VL text encoder, pruned INT8 ConvRot FL2VA model with a four-step Turbo LoRA, audio VAE and INT8 CrispVAE in stages. The runtime can expand compressed weights depending on GPU support. It runs pinned checkouts of [ComfyUI](https://github.com/Comfy-Org/ComfyUI) and [the CrispVAE loader](https://github.com/dheeai/ComfyUI-H3-CrispVAE) in a subprocess without starting a web server.
+
+Use multiples of 32 for width and height and 1–15 whole seconds. The MP4 contains 24 frames per second with audio. Extra frames required by H3 are trimmed. Overlapping context windows reduce attention memory and may affect motion continuity. Omit `context_frames` to sample the full sequence together. Pass `save_latents="action.safetensors"` to save the final video and audio latents before decoding.
+
+Review the terms for [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3), [compressed weights and Turbo LoRA](https://huggingface.co/Comfy-Org/MiniMax-H3), and [CrispVAE](https://huggingface.co/indhic-ai/MiniMax-H3-CrispVAE). CrispVAE decodes H3 video latents. It cannot generate a video on its own.
 
 ## MAGI-2 video
 

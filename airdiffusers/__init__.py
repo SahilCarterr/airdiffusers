@@ -22,6 +22,14 @@ class AirPipeline:
 
     @staticmethod
     def from_pretrained(model=None, *, quantization=None, **options):
+        from .h3_video import MODEL as VIDEO_MODEL
+        from .h3_video import VAE, H3VideoPipeline
+
+        if str(model) in (VIDEO_MODEL, VAE):
+            return H3VideoPipeline.from_pretrained(
+                model, quantization=quantization, **options
+            )
+
         from .magi2 import MODELS, MAGI2Pipeline
 
         if str(model) in MODELS or (model is None and quantization == "qtip2"):

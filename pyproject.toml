@@ -31,6 +31,35 @@ Repository = "https://github.com/SahilCarterr/airdiffusers"
 Issues = "https://github.com/SahilCarterr/airdiffusers/issues"
 
 [project.optional-dependencies]
+h3video = [
+    "torchsde",
+    "numpy>=1.25.0",
+    "einops",
+    "tokenizers>=0.22.2",
+    "sentencepiece",
+    "aiohttp>=3.11.8",
+    "yarl>=1.18.0",
+    "pyyaml",
+    "Pillow>=10.1.0",
+    "scipy",
+    "tqdm",
+    "psutil",
+    "alembic",
+    "SQLAlchemy>=2.0.0",
+    "av>=17.1.0",
+    "comfy-aimdo==0.6.2",
+    "comfy-kitchen==0.2.45",
+    "simpleeval>=1.0.0",
+    "blake3",
+    "kornia>=0.7.1",
+    "spandrel",
+    "pydantic~=2.0",
+    "pydantic-settings~=2.0",
+    "PyOpenGL>=3.1.8",
+    "comfy-angle",
+    "imageio-ffmpeg",
+    "soundfile",
+]
 magi2 = [
     "comfy-kitchen>=0.2.42",
     "einops>=0.8",
