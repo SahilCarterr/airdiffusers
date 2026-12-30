@@ -325,6 +325,87 @@ class MAGI2Tests(unittest.TestCase):
             self.assertEqual(drop.call_count, 2)
             drop.assert_called_with(5, page, 3 * page, 4)
 
+    def test_attention_groups_keep_kv_heads_sinks_and_padding(self):
+        import torch
+
+        from airdiffusers.magi2_t4 import _split_attention
+
+        # Six query heads per KV head forces a short final slice in each group.
+        q = torch.arange(5 * 12 * 2).reshape(5, 12, 2).float()
+        k = torch.arange(5 * 2 * 2).reshape(5, 2, 2).float()
+        v = k + 1
+        sinks = torch.arange(12).float()
+        calls = []
+
+        def attention(q, k, v, sinks, valid, chunk_q):
+            calls.append((q.shape[1], k.shape[1], valid, chunk_q))
+            out = q + k + v + sinks[:, None]
+            out[valid:] = 0
+            return out
+
+        result = _split_attention(attention, q, k, v, sinks, 4)
+        expected = (
+            q
+            + k.repeat_interleave(6, dim=1)
+            + v.repeat_interleave(6, dim=1)
+            + sinks[:, None]
+        )
+        expected[4:] = 0
+        self.assertTrue(torch.equal(result, expected))
+        self.assertEqual(calls, [(4, 1, 4, 128), (2, 1, 4, 128)] * 2)
+
+    def test_expert_accumulation_combines_repeated_tokens_across_chunks(self):
+        import torch
+
+        from airdiffusers.magi2_t4 import _accumulate_experts
+
+        n = 2 * 16384 + 7
+        tokens = torch.arange(n) % 17
+        rows = (torch.arange(n * 3).reshape(n, 3) % 11).bfloat16()
+        weights = (tokens % 4).float() / 4
+        out = torch.ones(17, 2, 3)
+        expected = out[:, 1].clone()
+        expected.index_add_(0, tokens, rows.float() * weights[:, None])
+        _accumulate_experts(out[:, 1], tokens, rows, weights)
+        self.assertTrue(torch.equal(out[:, 1], expected))
+        self.assertTrue(torch.all(out[:, 0] == 1))
+
+    def test_720p_allocator_is_scoped_to_t4_subprocess(self):
+        import os
+
+        def run(args, **kw):
+            Path(args[args.index("--output") + 1]).write_bytes(b"test")
+
+        for enabled, width, height, overrides, expected in [
+            (True, 1280, 720, {}, "expandable_segments:True"),
+            (True, 720, 1280, {}, "expandable_segments:True"),
+            (
+                True,
+                1280,
+                720,
+                {"PYTORCH_ALLOC_CONF": "backend:native"},
+                "backend:native",
+            ),
+            (True, 1280, 720, {"PYTORCH_CUDA_ALLOC_CONF": "backend:native"}, None),
+            (False, 1280, 720, {}, None),
+            (True, 640, 352, {}, None),
+        ]:
+            self.pipe.optimize_t4 = enabled
+            with (
+                patch.dict(os.environ, overrides, clear=True),
+                patch("subprocess.run", side_effect=run) as invoke,
+            ):
+                self.pipe(
+                    "waves", width=width, height=height, output=self.root / "video.mp4"
+                )
+                self.assertEqual(
+                    invoke.call_args.kwargs["env"].get("PYTORCH_ALLOC_CONF"), expected
+                )
+                self.assertEqual(
+                    os.environ.get("PYTORCH_ALLOC_CONF"),
+                    overrides.get("PYTORCH_ALLOC_CONF"),
+                )
+
     def test_t4_mm_preserves_routed_rows_including_empty_experts(self):
         import torch
 

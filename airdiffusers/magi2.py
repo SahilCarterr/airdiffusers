@@ -359,6 +359,13 @@ class MAGI2Pipeline:
                     ]
                 )
             if self.optimize_t4:
+                # Limit allocator fragmentation in large T4 renders. Respect
+                # explicit settings under both PyTorch allocator variable names.
+                if (
+                    width * height >= 1280 * 720
+                    and "PYTORCH_CUDA_ALLOC_CONF" not in env
+                ):
+                    env.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
                 # The OS can reclaim these pages. No pinned allocation is required.
                 env["AIR_MAGI_CACHE_PROMPT"] = "1" if cache_prompt else "0"
                 env["AIR_MAGI_TAIL_LAYERS"] = "10" if reuse_experts else "11"

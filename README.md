@@ -429,6 +429,32 @@ print(path)
 
 You can also pass a local MAGI-2 `.safetensors` path to `lora`. Local adapters use 16 steps unless you specify a step count. The loader expects the community runner's grouped linear `lora_A` and `lora_B` pairs. Use a unique filename for each custom adapter when resuming, because the runner identifies adapters by filename and strength. With `local_files_only=True`, the built-in adapter must already be cached. Omit `lora` to run the base model.
 
+### 720p on a Tesla T4
+
+Use `optimize_t4=True` with both extra weight caches at zero to leave room for activations. This example uses the standard low-memory settings and eight DMD2 steps.
+
+```python
+from airdiffusers import AirPipeline
+
+pipe = AirPipeline.from_pretrained(
+    "sand-ai/MAGI-2",
+    quantization="qtip2",
+    lora="dmd2",
+    optimize_t4=True,
+    ram_cache_gb=0,
+    vram_cache_gb=0,
+    cache_dir="/content/magi2-qtip2",
+)
+path = pipe.generate(
+    "Two adult duelists cross swords in a sunlit seaside courtyard. "
+    "Wide shot, a quick parry, then a counterattack. Steel rings in the breeze.",
+    width=1280, height=720, duration=5, fps=12.5, steps=8, seed=42,
+    output="duel.mp4",
+)
+```
+
+The T4 runner rotates one expert head at a time and combines routed outputs in chunks of up to 16,384 rows. Above 30,000 valid tokens it processes at most four query heads together, keeping each group with its original keys and values. The full sequence remains visible to every head. At 720p and above, the runner enables expandable PyTorch memory segments unless you supplied allocator settings. These changes reduce temporary memory use. A T4 can still run close to its VRAM limit, so leave the GPU free of other workloads.
+
 ### T4 performance options
 
 For a high-RAM Colab T4, use the same local installation above. This example uses a 24 GiB host weight cache and a 3.5 GiB GPU weight cache on a 51 GiB VM. Allow additional memory for the model, intermediate tensors, file-backed pages and the audio/video decoders.

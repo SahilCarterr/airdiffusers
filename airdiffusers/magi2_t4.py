@@ -50,6 +50,38 @@ def tune_source(source):
     # Turing tensor cores support FP16 inputs and FP32 accumulation. Keep
     # compressed weights, BF16 activations and the backend's BF16 output.
     edits = [
+        (
+            "    rep = H // G\n    qv = q[:valid]",
+            """    rep = H // G
+    if H > 4 and valid > 30000:
+        return _split_attention(attention_with_sinks_sdpa, q, k, v, sinks, valid)
+    qv = q[:valid]""",
+        ),
+        # Tasks for a head are consecutive, including VRAM-cached sub-batches.
+        # Rotate only when starting the head and release the previous rotation.
+        (
+            "                head_routing: dict[int, tuple[Tensor, Tensor, Tensor, Tensor | None, list[int]]] = {}",
+            "                head_routing = {}",
+        ),
+        (
+            """                    head_x = x[:, h]
+                    head_x_rot = rotate_groups(head_x, gu_rot).contiguous() if use_triton_now else None
+                    head_routing[h] = (tokens, weights, head_x, head_x_rot, counts)""",
+            "                    head_routing[h] = (tokens, weights, counts)",
+        ),
+        (
+            "                    tokens, weights, head_x, head_x_rot, all_counts = head_routing[h]",
+            """                    tokens, weights, all_counts = head_routing[h]
+                    if local_e0 == 0:
+                        head_x = x[:, h]
+                        head_x_rot = None
+                        if use_triton_now:
+                            head_x_rot = rotate_groups(head_x, gu_rot).contiguous()""",
+        ),
+        (
+            "                    out[:, h].index_add_(0, sub_toks, sub_outputs.float() * sub_wts[:, None])",
+            "                    _accumulate_experts(out[:, h], sub_toks, sub_outputs, sub_wts)",
+        ),
         # The worker may recycle pinned inference tensors allocated while
         # reading cached experts. Inference mode is thread-local.
         (
@@ -113,7 +145,34 @@ def tune_source(source):
         if source.count(before) != 1:
             raise RuntimeError("Unexpected MAGI-2 kernel source")
         source = source.replace(before, after)
-    return source + "\nfrom airdiffusers.magi2_t4 import _t4_mm\n"
+    return (
+        source
+        + "\nfrom airdiffusers.magi2_t4 import _accumulate_experts, _split_attention, _t4_mm\n"
+    )
+
+
+def _split_attention(attention, q, k, v, sinks, valid):
+    """Bound attention memory without splitting the sequence or mixing KV groups."""
+    import torch
+
+    group_size = q.shape[1] // k.shape[1]
+    result = torch.empty_like(q)
+    for group in range(k.shape[1]):
+        kv = slice(group, group + 1)
+        end = (group + 1) * group_size
+        for start in range(group * group_size, end, 4):
+            heads = slice(start, min(start + 4, end))
+            result[:, heads] = attention(
+                q[:, heads], k[:, kv], v[:, kv], sinks[heads], valid, chunk_q=128
+            )
+    return result
+
+
+def _accumulate_experts(out, tokens, outputs, weights):
+    """Avoid full-head FP32 temporaries for top-k routed rows."""
+    for start in range(0, outputs.shape[0], 16384):
+        span = slice(start, start + 16384)
+        out.index_add_(0, tokens[span], outputs[span].float() * weights[span, None])
 
 
 def encode_condition(pipeline, path, prompt, code_dir, package):
