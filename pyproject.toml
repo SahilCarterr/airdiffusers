@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "airdiffusers"
-version = "0.3.0"
-description = "Low-memory MiniMax H3 image and MAGI-2 video inference with disk-streamed weights"
+version = "0.4.0"
+description = "Low-memory MiniMax H3 image and video generation and MAGI-2 video inference"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -69,4 +69,4 @@ magi2 = [
 ]
 
 [tool.setuptools.package-data]
-airdiffusers = ["magi2_files.json"]
+airdiffusers = ["magi2_files.json", "magi2_ternary.json"]

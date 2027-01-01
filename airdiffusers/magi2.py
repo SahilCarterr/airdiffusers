@@ -1,4 +1,4 @@
-"""Text-to-video with the standalone MAGI-2-ComfyUI QTIP runner."""
+"""Text-to-video with the standalone MAGI-2-ComfyUI runner."""
 
 import hashlib
 import json
@@ -13,6 +13,8 @@ from pathlib import Path
 
 from filelock import FileLock
 
+QUANTIZATIONS = ("qtip2", "ternary", "lf-ternary")
+TERNARY_MODEL = "lf_progressive/magi2_lf_non_moe_w6a8.safetensors"
 MODELS = ("sand-ai/MAGI-2", "Alissonerdx/MAGI-2-ComfyUI")
 BACKEND = "https://github.com/alisson-anjos/MAGI-2-ComfyUI.git"
 COMMIT = "933c6e907f3ecfbf4e5faac0ecc0f362f9d53115"
@@ -65,9 +67,29 @@ def _lora_runner(runner):
         '    model_bundle["loras"] = [{"path": args.lora, "strength": args.lora_strength}]\n'
         + sample,
     )
-    target = runner.with_name(
-        "cli_lora_" + hashlib.sha256(source.encode()).hexdigest()[:16] + ".py"
+    return _write_runner(runner, source, "lora")
+
+
+def _ternary_runner(runner):
+    """Select the compressed base plane and the W6A8 non-expert backbone."""
+    source = runner.read_text()
+    marker = "    samples = pipeline.sample_latents("
+    if source.count(marker) != 1:
+        raise RuntimeError("Unexpected MAGI-2 ternary runner source")
+    source = source.replace(
+        marker,
+        """    model_bundle["progressive_experts_dir"] = unet_path.parent
+    model_bundle["progressive_bpw"] = "1.60 bpw (Ternary 94GB, Fast)"
+    print("[AirDiffusers] Ternary 1.60 bpw + W6A8", flush=True)
+"""
+        + marker,
     )
+    return _write_runner(runner, source, "ternary")
+
+
+def _write_runner(runner, source, label):
+    digest = hashlib.sha256(source.encode()).hexdigest()[:16]
+    target = runner.with_name(f"cli_{label}_{digest}.py")
     if not target.exists():
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             script = Path(tmp) / target.name
@@ -116,8 +138,23 @@ def _backend(root, offline):
     return runner
 
 
-def _weights(root, offline):
+def _manifest(ternary=False):
     manifest = json.loads(Path(__file__).with_name("magi2_files.json").read_text())
+    if ternary:
+        base = manifest[0]
+        base["files"] = {
+            name: size
+            for name, size in base["files"].items()
+            if not name.startswith("qtip_2bit_sharded/")
+        }
+        manifest.append(
+            json.loads(Path(__file__).with_name("magi2_ternary.json").read_text())
+        )
+    return manifest
+
+
+def _weights(root, offline, *, ternary=False):
+    manifest = _manifest(ternary)
     missing = []
     for group in manifest:
         folder = root / group["folder"]
@@ -159,7 +196,7 @@ def _weights(root, offline):
 
 
 class MAGI2Pipeline:
-    """Stream precompressed QTIP experts. Cache sizes exclude working memory."""
+    """Stream compressed QTIP or ternary experts. Cache sizes exclude working memory."""
 
     @classmethod
     def from_pretrained(
@@ -177,8 +214,11 @@ class MAGI2Pipeline:
         optimize_t4=False,
         local_files_only=False,
     ):
-        if (model is not None and str(model) not in MODELS) or quantization != "qtip2":
-            raise ValueError("MAGI-2 supports quantization='qtip2' only")
+        if (
+            model is not None and str(model) not in MODELS
+        ) or quantization not in QUANTIZATIONS:
+            raise ValueError("Use MAGI-2 with quantization='qtip2' or 'ternary'")
+        ternary = quantization != "qtip2"
         if not math.isfinite(lora_strength) or lora_strength == 0:
             raise ValueError("lora_strength must be finite and nonzero")
         if lora is None and lora_strength != 1:
@@ -189,7 +229,14 @@ class MAGI2Pipeline:
         if optimize_t4 and direct_io:
             raise ValueError("T4 page reuse requires buffered reads")
         root = (
-            Path(cache_dir or "~/.cache/airdiffusers/magi2-qtip2")
+            Path(
+                cache_dir
+                or (
+                    "~/.cache/airdiffusers/magi2-ternary"
+                    if ternary
+                    else "~/.cache/airdiffusers/magi2-qtip2"
+                )
+            )
             .expanduser()
             .resolve()
         )
@@ -216,7 +263,9 @@ class MAGI2Pipeline:
                     or torch.cuda.get_device_capability() != (7, 5)
                 ):
                     raise RuntimeError("optimize_t4 requires a CUDA SM75 device")
-                runner = tuned_runner(runner)
+                runner = tuned_runner(runner, ternary=ternary)
+            if ternary:
+                runner = _ternary_runner(runner)
             adapter = None
             if lora is not None:
                 adapter = _adapter(root, lora, local_files_only)
@@ -229,8 +278,8 @@ class MAGI2Pipeline:
             import torch
 
             if not torch.cuda.is_available():
-                raise RuntimeError("MAGI-2 QTIP requires CUDA")
-            _weights(root, local_files_only)
+                raise RuntimeError("MAGI-2 requires CUDA")
+            _weights(root, local_files_only, ternary=ternary)
         return cls(
             root,
             runner,
@@ -242,6 +291,7 @@ class MAGI2Pipeline:
             adapter,
             lora_strength,
             lora == "dmd2",
+            ternary=ternary,
         )
 
     def __init__(
@@ -256,7 +306,10 @@ class MAGI2Pipeline:
         lora=None,
         lora_strength=1.0,
         dmd2=False,
+        *,
+        ternary=False,
     ):
+        self.quantization = "ternary" if ternary else "qtip2"
         self.lora, self.lora_strength, self.dmd2 = lora, lora_strength, dmd2
         self.optimize_t4 = optimize_t4
         self.low_memory = low_memory
@@ -311,7 +364,14 @@ class MAGI2Pipeline:
                 "-u",
                 str(self.runner),
                 "--unet",
-                str(self.root / "qtip_2bit_sharded"),
+                str(
+                    self.root
+                    / (
+                        TERNARY_MODEL
+                        if self.quantization == "ternary"
+                        else "qtip_2bit_sharded"
+                    )
+                ),
                 "--qwen-w4a8",
                 str(self.root / ENCODER),
                 "--video-decoder",
@@ -368,14 +428,23 @@ class MAGI2Pipeline:
                     env.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
                 # The OS can reclaim these pages. No pinned allocation is required.
                 env["AIR_MAGI_CACHE_PROMPT"] = "1" if cache_prompt else "0"
-                env["AIR_MAGI_TAIL_LAYERS"] = "10" if reuse_experts else "11"
+                env["AIR_MAGI_TAIL_LAYERS"] = (
+                    "0"
+                    if self.quantization == "ternary"
+                    else ("10" if reuse_experts else "11")
+                )
                 if reuse_experts:
                     from .magi2_t4 import REUSE
 
                     cmd.extend(["--cache-mode", REUSE])
             if not self.direct_io:
                 cmd.append("--no-direct-io")
-            if self.optimize_t4 and self.ram == 0 and sys.platform == "linux":
+            if (
+                self.quantization == "qtip2"
+                and self.optimize_t4
+                and self.ram == 0
+                and sys.platform == "linux"
+            ):
                 from .magi2_t4 import run_with_page_reuse
 
                 run_with_page_reuse(cmd, env, self.root / "qtip_2bit_sharded")

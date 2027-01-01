@@ -31,7 +31,7 @@ class MAGI2Tests(unittest.TestCase):
                 ram_cache_gb=8,
                 vram_cache_gb=2,
             )
-            prepare.assert_called_once_with(self.root, True)
+            prepare.assert_called_once_with(self.root, True, ternary=False)
             self.assertIsInstance(pipe, MAGI2Pipeline)
             self.assertEqual((pipe.ram, pipe.vram), (8, 2))
 
@@ -183,6 +183,77 @@ class MAGI2Tests(unittest.TestCase):
                     self.assertEqual(cmd[cmd.index("--lora-strength") + 1], "0.75")
                 else:
                     self.assertNotIn("--lora", cmd)
+
+    def test_ternary_manifest_selects_only_base_experts_and_w6a8(self):
+        manifest = magi2._manifest(ternary=True)
+        files = {n: s for group in manifest for n, s in group["files"].items()}
+        self.assertIn(magi2.ENCODER, files)
+        self.assertIn(magi2.TERNARY_MODEL, files)
+        self.assertTrue(
+            all("qtip" not in name and "2bit" not in name for name in files)
+        )
+        experts = "lf_progressive/lf_experts_ternary_sharded/"
+        self.assertIn(experts + "model.safetensors.index.json", files)
+        self.assertEqual(
+            {name for name in files if name.startswith(experts + "layer_")},
+            {experts + f"layer_{layer:02d}.safetensors" for layer in range(2, 38)},
+        )
+        self.assertAlmostEqual(
+            sum(manifest[-1]["files"].values()) / magi2.GIB, 114.83, places=2
+        )
+        self.assertLess(
+            sum(sum(group["files"].values()) for group in manifest), 133 * magi2.GIB
+        )
+        self.assertNotIn(magi2.TERNARY_MODEL, magi2._manifest()[0]["files"])
+
+    def test_ternary_dispatch_and_lora(self):
+        import runpy
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        self.pipe.runner.write_text("""def main(ap, args, pipeline, unet_path):
+    ap.add_argument("--output", required=True)
+    model_bundle = {}
+    samples = pipeline.sample_latents(model_bundle)
+""")
+        with (
+            patch.object(magi2, "_backend", return_value=self.pipe.runner),
+            patch.object(
+                magi2, "_adapter", return_value=self.root / "dmd2.safetensors"
+            ),
+            patch.object(magi2, "_weights") as prepare,
+            patch("torch.cuda.is_available", return_value=True),
+            patch("subprocess.run") as invoke,
+        ):
+            pipe = AirPipeline.from_pretrained(
+                quantization="ternary",
+                lora="dmd2",
+                cache_dir=self.root,
+                local_files_only=True,
+            )
+            self.assertEqual(pipe.quantization, "ternary")
+            prepare.assert_called_once_with(self.root, True, ternary=True)
+
+            def run(args, **kw):
+                Path(args[args.index("--output") + 1]).write_bytes(b"mp4")
+
+            invoke.side_effect = run
+            pipe.generate("rally", output=self.root / "rally.mp4")
+            cmd = invoke.call_args.args[0]
+            model = Path(cmd[cmd.index("--unet") + 1])
+            self.assertEqual(model, self.root / magi2.TERNARY_MODEL)
+            self.assertEqual(cmd[cmd.index("--steps") + 1], "6")
+            api = Mock()
+            runpy.run_path(str(pipe.runner))["main"](
+                Mock(),
+                SimpleNamespace(lora=str(pipe.lora), lora_strength=1.0),
+                api,
+                model,
+            )
+            bundle = api.sample_latents.call_args.args[0]
+            self.assertEqual(bundle["progressive_experts_dir"], model.parent)
+            self.assertEqual(bundle["progressive_bpw"], "1.60 bpw (Ternary 94GB, Fast)")
+            self.assertEqual(bundle["loras"][0]["path"], str(pipe.lora))
 
     def test_generate(self):
         def run(args, **kw):

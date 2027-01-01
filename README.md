@@ -22,12 +22,17 @@ AirDiffusers loads one transformer block at a time from disk and releases its we
 
 ## Quickstart
 
-Install from [PyPI](https://pypi.org/project/airdiffusers/) in a Python 3.11+ environment. The package includes the H3 pipeline and CLI. For [MAGI-2 video](#magi-2-video), install the optional dependencies with `python -m pip install --upgrade "airdiffusers[magi2]"`.
+Use Python 3.11 or newer. Install the [PyPI package](https://pypi.org/project/airdiffusers/) with the dependencies for your model. Video generation requires Linux, Git and a CUDA build of PyTorch.
 
-```sh
-pip install airdiffusers
-python -m airdiffusers --help
-```
+| Task | Install | Model options |
+| --- | --- | --- |
+| [MiniMax H3 Image](#minimax-h3-image-q8_0) | `python -m pip install -U airdiffusers` | Full checkpoint, Q8_0 or UD-Q4_K_XL |
+| [MiniMax H3 video](#minimax-h3-video) | `python -m pip install -U "airdiffusers[h3video]"` | INT8 with Turbo LoRA and CrispVAE, or full BF16 |
+| [MAGI-2 video](#magi-2-video) | `python -m pip install -U "airdiffusers[magi2]"` | QTIP 2-bit or ternary experts with W6A8, optional DMD2 LoRA |
+
+**New in 0.4.0** — MiniMax H3 video can resume from per-step checkpoints. The [BF16 pipeline](#full-bf16-video-with-optional-sparse-attention) also supports experimental Triton sparse attention. MAGI-2 adds [ternary experts](#ternary-16-bit-experts-with-w6a8).
+
+The examples below use `AirPipeline.from_pretrained`. The first call downloads the selected weights. For the image CLI, run `python -m airdiffusers --help`.
 
 ## MiniMax H3 Image Q8_0
 
@@ -362,10 +367,10 @@ AirDiffusers adapts layer hooks, prefetching and memory-mapped embeddings from [
 
 ## MiniMax H3 video
 
-Install from GitHub with Git and a CUDA build of PyTorch on Linux.
+Install the video extra on Linux with Git and CUDA PyTorch. Start with the compressed pipeline below or select [full BF16](#full-bf16-video-with-optional-sparse-attention).
 
 ```bash
-python -m pip install "airdiffusers[h3video] @ git+https://github.com/SahilCarterr/airdiffusers.git"
+python -m pip install --upgrade "airdiffusers[h3video]"
 ```
 
 ```python
@@ -384,16 +389,42 @@ path = pipe.generate(
     duration=15,
     seed=42,
     context_frames=124,
+    checkpoint_dir="./action-steps",
     output="action.mp4",
 )
 print(path)
 ```
+
+With `checkpoint_dir`, each completed model prediction is saved atomically in its own safetensors file. To resume, run the same call again with the same prompt, seed, dimensions, duration, context settings and model. Keep **all** consecutive files from `step-1.safetensors` through the latest step. The deterministic sampler replays these predictions to rebuild its history and only calls the video model for missing steps. Prompt encoding and model loading still run. Use a fresh directory for a different request. An interruption during a step loses that step's unfinished work.
+
+Colab's local disk is temporary. Copy the files off the VM as they appear and restore them to the checkpoint directory on a new VM before restarting.
 
 This text-to-video path downloads about 41 GB of weights on first use. Allow extra space for dependencies and temporary files. AirDiffusers loads the NVFP4 Qwen3-VL text encoder, pruned INT8 ConvRot FL2VA model with a four-step Turbo LoRA, audio VAE and INT8 CrispVAE in stages. The runtime can expand compressed weights depending on GPU support. It runs pinned checkouts of [ComfyUI](https://github.com/Comfy-Org/ComfyUI) and [the CrispVAE loader](https://github.com/dheeai/ComfyUI-H3-CrispVAE) in a subprocess without starting a web server.
 
 Use multiples of 32 for width and height and 1–15 whole seconds. The MP4 contains 24 frames per second with audio. Extra frames required by H3 are trimmed. Overlapping context windows reduce attention memory and may affect motion continuity. Omit `context_frames` to sample the full sequence together. Pass `save_latents="action.safetensors"` to save the final video and audio latents before decoding.
 
 Review the terms for [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3), [compressed weights and Turbo LoRA](https://huggingface.co/Comfy-Org/MiniMax-H3), and [CrispVAE](https://huggingface.co/indhic-ai/MiniMax-H3-CrispVAE). CrispVAE decodes H3 video latents. It cannot generate a video on its own.
+
+### Full BF16 video with optional sparse attention
+
+Use the same `airdiffusers[h3video]` installation. Sparse attention requires Triton compatible with your CUDA PyTorch build. The unpruned model downloads about 115 GiB of weights and uses 20 steps with the original video and audio decoders. No Turbo LoRA is applied.
+
+```python
+from airdiffusers import AirPipeline
+
+pipe = AirPipeline.from_pretrained("MiniMaxAI/MiniMax-H3", quantization="bf16")
+pipe.generate(
+    "A Bengal tiger bounds across a shallow stream in golden morning light.",
+    width=1920, height=1088, duration=5, seed=42,
+    sparse_attention=True,
+    checkpoint_dir="./tiger-sparse-steps",
+    output="tiger.mp4",
+)
+```
+
+The experimental Triton kernel targets the A100. It keeps BF16 inputs and FP32 accumulation. The first two transformer blocks use dense attention. In later eligible blocks the kernel scores groups of 128 tokens and keeps about 20% of key groups for each video query group, always including its own group and the conditioning prefix. Text and audio query groups retain dense attention. Short sequences below 8192 tokens and incompatible layouts use the regular backend. Look for `BF16 sparse attention` in the log to confirm activation.
+
+This approximation can change motion and details. Dense attention remains the default. Use separate checkpoint directories for the two modes.
 
 ## MAGI-2 video
 
@@ -429,9 +460,38 @@ Low-memory mode uses 16 experts per batch, chunks of 512 tokens and 256-pixel de
 
 A one-step Colab T4 test (256×144, 12.5 fps, seed 42, no extra weight caches) exported 13 H.264 frames and stereo AAC in 431 seconds after setup. Sampled GPU usage peaked at 4,039 MiB and the runner reported 24.87 GiB peak RSS including file-backed pages. This verifies the export path only.
 
+### Ternary 1.6-bit experts with W6A8
+
+Install `airdiffusers[magi2]` as shown above. Select `quantization="ternary"` (also accepted as `"lf-ternary"`) to download the [community LatentFlow weights](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/tree/56b78a60c4d55a9777d7a5eaa51a47ff7e3136d6/lf_progressive). QTIP remains the default.
+
+The 36 expert shards store five ternary weights per byte. Together with the W6A8 non-expert backbone they take 114.83 GiB. The W4A8 text encoder, tokenizer, decoders and optional DMD2 adapter bring the download to about 133 GiB. Allow at least 140 GiB of free disk space. The default cache is `~/.cache/airdiffusers/magi2-ternary`. An explicit shared `cache_dir` lets QTIP and ternary reuse the encoder and decoders.
+
+On a high-RAM Colab T4 with 51 GiB of host memory, try the following settings. On smaller hosts, start with both cache values at zero. Omit `optimize_t4=True` and `cache_prompt=True` on newer GPUs.
+
+```python
+from airdiffusers import AirPipeline
+
+pipe = AirPipeline.from_pretrained(
+    "sand-ai/MAGI-2",
+    quantization="ternary",
+    lora="dmd2",
+    optimize_t4=True,
+    ram_cache_gb=32,
+    vram_cache_gb=3,
+)
+video = pipe.generate(
+    "A scarlet rally car drifts around a forest bend, gravel scattering "
+    "and dust catching the afternoon sun. The engine roars.",
+    width=640, height=352, duration=5, fps=12.5, steps=6, seed=42,
+    cache_prompt=True, output="rally.mp4",
+)
+```
+
+The runner streams packed expert weights, expands active batches on the GPU and applies the LoRA separately. On T4, the expert kernels convert the scales to FP32 for unpacking and use FP16 cuBLAS multiplication with BF16 outputs. W6A8 describes the stored backbone format. The backend expands those weights for computation. The community adapter is experimental and ternary renders may show color bands.
+
 ### Six-step video with the DMD2 LoRA
 
-Pass `lora="dmd2"` to download the [community DMD2 v3 g0042 adapter](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/0600584bbf791d5372c2e45b8014d14acc8c8541/DISTILL_LORAS.md). AirDiffusers verifies the 113 MB file against a pinned SHA-256 digest and reuses the QTIP base model. The adapter is experimental. Use the MAGI-2 installation command above.
+Pass `lora="dmd2"` to download the [community DMD2 v3 g0042 adapter](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/blob/0600584bbf791d5372c2e45b8014d14acc8c8541/DISTILL_LORAS.md). AirDiffusers verifies the 113 MB file against a pinned SHA-256 digest and applies the adapter to the selected base model. The adapter is experimental. Use the MAGI-2 installation command above.
 
 | Resolution | Without LoRA | With DMD2 |
 | --- | ---: | ---: |

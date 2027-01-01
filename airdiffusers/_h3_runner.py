@@ -105,18 +105,33 @@ def run(cfg):
         offload()
         print("Sampling", length, "frames")
         model = nodes.UNETLoader().load_unet(w["diffusion_models"], "default")[0]
-        model = nodes.LoraLoaderModelOnly().load_lora_model_only(
-            model, w["loras"], 1.0
-        )[0]
+        if cfg.get("attention") == "bf16_sparse_v1":
+            from _h3_sparse import SparseH3
+
+            sparse = SparseH3()
+            model.model_options["transformer_options"][
+                "optimized_attention_override"
+            ] = sparse
+        if "loras" in w:
+            model = nodes.LoraLoaderModelOnly().load_lora_model_only(
+                model, w["loras"], 1.0
+            )[0]
         if cfg["context"] and length > cfg["context"]:
             model = MiniMaxH3ContextWindowsNode.execute(
                 model, cfg["context"], 39, "pyramid", True
             )[0]
-        sigmas = sam.BasicScheduler.execute(model, "simple", 4, 1.0)[0]
+        sigmas = sam.BasicScheduler.execute(model, "simple", cfg.get("steps", 4), 1.0)[
+            0
+        ]
+        sampler = sam.KSamplerSelect.execute("res_multistep")[0]
+        if cfg.get("checkpoint_dir"):
+            from _h3_checkpoint import checkpointed
+
+            sampler.sampler_function = checkpointed(sampler.sampler_function, cfg)
         result = sam.SamplerCustomAdvanced.execute(
             sam.RandomNoise.execute(cfg["seed"])[0],
             sam.BasicGuider.execute(model, positive)[0],
-            sam.KSamplerSelect.execute("res_multistep")[0],
+            sampler,
             sigmas,
             latent,
         )[0]
@@ -133,16 +148,20 @@ def run(cfg):
         sound = vae_decode_audio(vae, result)
         del vae
         offload()
-        print("Decoding with CrispVAE")
-        spec = importlib.util.spec_from_file_location(
-            "air_crisp", Path.cwd().parent / cfg["crisp"] / "__init__.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-        decoder = module.NODE_CLASS_MAPPINGS["MiniMaxH3CrispVAELoader"]().load(
-            cfg["decoder"]
-        )[0]
+        if not cfg["crisp"]:
+            print("Decoding with stock H3 video VAE", cfg["decoder"])
+            decoder = nodes.VAELoader().load_vae(cfg["decoder"])[0]
+        else:
+            print("Decoding with CrispVAE")
+            spec = importlib.util.spec_from_file_location(
+                "air_crisp", Path.cwd().parent / cfg["crisp"] / "__init__.py"
+            )
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module
+            spec.loader.exec_module(module)
+            decoder = module.NODE_CLASS_MAPPINGS["MiniMaxH3CrispVAELoader"]().load(
+                cfg["decoder"]
+            )[0]
         frames = nodes.VAEDecode().decode(decoder, result)[0]
         offload()
         encode(frames, sound, cfg)

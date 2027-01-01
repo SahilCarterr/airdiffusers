@@ -23,6 +23,29 @@ class VideoTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 AirPipeline.from_pretrained(h3_video.MODEL, quantization="Q8_0")
 
+    def test_full_base(self):
+        with patch.object(h3_video, "prepare", return_value=self.root):
+            pipe = AirPipeline.from_pretrained(h3_video.MODEL, quantization="bf16")
+            with self.assertRaises(ValueError):
+                AirPipeline.from_pretrained(h3_video.VAE, quantization="bf16")
+
+        def fake(cmd, **kwargs):
+            cfg = json.loads(kwargs["input"])
+            self.assertEqual(cfg["steps"], 20)
+            self.assertNotIn("loras", cfg["weights"])
+            self.assertIsNone(cfg["crisp"])
+            self.assertEqual(cfg["decoder"], "minimax_h3_video_vae_fp16.safetensors")
+            self.assertEqual(
+                cfg["weights"]["diffusion_models"], "minimax_h3_fl2va_bf16.safetensors"
+            )
+            self.assertTrue(
+                cfg["weights"]["text_encoders"].endswith("_bf16.safetensors")
+            )
+            Path(cfg["output"]).write_bytes(b"mp4")
+
+        with patch.object(h3_video.subprocess, "run", side_effect=fake):
+            pipe.generate("kayak", output=self.root / "kayak.mp4")
+
     def test_invalid_args(self):
         for args in (
             {"width": 641},

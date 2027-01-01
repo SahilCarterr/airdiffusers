@@ -1,4 +1,4 @@
-"""Opt-in grouped QTIP inference for SM75 on the pinned MAGI-2 runner."""
+"""Opt-in grouped MAGI-2 inference for SM75 on the pinned MAGI-2 runner."""
 
 import hashlib
 import shutil
@@ -8,7 +8,7 @@ from pathlib import Path
 REUSE = "Expert Reuse (1.5x, Live Attn)"
 
 
-def tuned_runner(runner):
+def tuned_runner(runner, *, ternary=False):
     """Build a separate, content-addressed runner while holding the prepare lock."""
     src = runner.parent
     ops = Path("backend/w4a8_ops.py")
@@ -32,7 +32,11 @@ def tuned_runner(runner):
         save_resume_checkpoint=bool(__import__('os').getenv('AIR_MAGI_RESUME')),
         checkpoint_dir=_HERE / 'checkpoints',""",
     )
-    version = hashlib.sha256((src.name + kernel + cli).encode()).hexdigest()[:16]
+    progressive = Path("backend/progressive_experts.py")
+    extra = _tune_ternary((src / progressive).read_text()) if ternary else ""
+    version = hashlib.sha256((src.name + kernel + cli + extra).encode()).hexdigest()[
+        :16
+    ]
     target = src.parent / f"magi2_t4_{version}"
     if not target.is_dir():
         with tempfile.TemporaryDirectory(dir=src.parent) as tmp:
@@ -40,10 +44,45 @@ def tuned_runner(runner):
             shutil.copytree(
                 src, package, ignore=shutil.ignore_patterns(".git", "__pycache__")
             )
+            if ternary:
+                (package / progressive).write_text(extra)
             (package / ops).write_text(kernel)
             (package / runner.name).write_text(cli)
             package.rename(target)
     return target / runner.name
+
+
+def _tune_ternary(source):
+    """Use FP32 scales for Turing Triton and cuBLAS on the active expert rows."""
+    edits = [
+        (
+            "pk, sr_f8, sc_f32, out, n_rows, K_FIVE=",
+            "pk, sr_f8.float(), sc_f32, out, n_rows, K_FIVE=",
+        ),
+        (
+            "hot_limit = max(32768, self.token_chunk * 32)",
+            "hot_limit = max(2048, self.token_chunk * 8)",
+        ),
+        (
+            "tile_table, bm = _build_tile_table_indexed(s_pairs, dev)",
+            """from airdiffusers.magi2_t4 import _t4_mm
+                            first, stop = s_pairs[0][0], s_pairs[-1][0] + 1
+                            tile_table = [count for _, count in s_pairs]""",
+        ),
+        (
+            "_grouped_mm_triton(rr, w_gu, tile_table, bm)",
+            "_t4_mm(rr, w_gu[first:stop], tile_table)",
+        ),
+        (
+            "_grouped_mm_triton(rotate_groups(hh, 256).contiguous(), w_dn, tile_table, bm)",
+            "_t4_mm(rotate_groups(hh, 256).contiguous(), w_dn[first:stop], tile_table)",
+        ),
+    ]
+    for before, after in edits:
+        if source.count(before) != 1:
+            raise RuntimeError("Unexpected MAGI-2 ternary kernel source")
+        source = source.replace(before, after)
+    return source
 
 
 def tune_source(source):

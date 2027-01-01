@@ -30,9 +30,9 @@ class AirPipeline:
                 model, quantization=quantization, **options
             )
 
-        from .magi2 import MODELS, MAGI2Pipeline
+        from .magi2 import MODELS, QUANTIZATIONS, MAGI2Pipeline
 
-        if str(model) in MODELS or (model is None and quantization == "qtip2"):
+        if str(model) in MODELS or (model is None and quantization in QUANTIZATIONS):
             return MAGI2Pipeline.from_pretrained(
                 model,
                 quantization="qtip2" if quantization is None else quantization,
